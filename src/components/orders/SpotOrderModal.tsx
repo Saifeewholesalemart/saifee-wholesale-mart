@@ -133,6 +133,55 @@ export default function SpotOrderModal({
   // Line items state (the bill starts empty; items are added from the item search)
   const [items, setItems] = useState<SpotOrderItemRow[]>([]);
 
+  // Keep the bill on this device while it is being made, so it survives the phone closing the app
+  const DRAFT_KEY = 'fmcg_counter_sale_draft_v1';
+  const OPEN_KEY = 'fmcg_counter_sale_open_v1';
+  const [draftReady, setDraftReady] = useState(false);
+  const flagFirstRun = useRef(true);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (d && Date.now() - Number(d.savedAt) < 24 * 3600 * 1000) {
+          if (Array.isArray(d.items)) setItems(d.items);
+          setSelectedRetailerId(d.selectedRetailerId || '');
+          setRetailerSearchText(d.retailerSearchText || '');
+          setIsWalkIn(!!d.isWalkIn);
+          if (d.walkInName) setWalkInName(d.walkInName);
+          setWalkInPhone(d.walkInPhone || '');
+          if (d.paymentMethod) setPaymentMethod(d.paymentMethod);
+          if (typeof d.orderNotes === 'string') setOrderNotes(d.orderNotes);
+        }
+      }
+    } catch { /* storage not available */ }
+    setDraftReady(true);
+  }, []);
+  useEffect(() => {
+    if (!draftReady) return;
+    try {
+      if (items.length === 0 && !selectedRetailerId && !isWalkIn) { localStorage.removeItem(DRAFT_KEY); return; }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        savedAt: Date.now(), items, selectedRetailerId, retailerSearchText, isWalkIn, walkInName, walkInPhone, paymentMethod, orderNotes
+      }));
+    } catch { /* ignore */ }
+  }, [draftReady, items, selectedRetailerId, retailerSearchText, isWalkIn, walkInName, walkInPhone, paymentMethod, orderNotes]);
+  useEffect(() => {
+    if (flagFirstRun.current) {
+      flagFirstRun.current = false;
+      if (isOpen) { try { localStorage.setItem(OPEN_KEY, '1'); } catch { /* ignore */ } }
+      return;
+    }
+    try { if (isOpen) localStorage.setItem(OPEN_KEY, '1'); else localStorage.removeItem(OPEN_KEY); } catch { /* ignore */ }
+  }, [isOpen]);
+  /** After the bill is booked or printed: start the next bill from a clean screen */
+  const clearDraft = () => {
+    setItems([]); setSelectedRetailerId(''); setRetailerSearchText(''); setIsWalkIn(false);
+    setWalkInName('Counter Spot Customer'); setWalkInPhone(''); setPaymentMethod('Cash'); setOrderNotes('Counter Spot Sale');
+    setPickedProduct(null); setPickedQty(''); setPickedRate(''); setItemWindowQuery('');
+    try { localStorage.removeItem(DRAFT_KEY); localStorage.removeItem(OPEN_KEY); } catch { /* ignore */ }
+  };
+
   // Phone windows
   const [partyWindowOpen, setPartyWindowOpen] = useState(false);
   const [itemWindowOpen, setItemWindowOpen] = useState(false);
@@ -525,6 +574,7 @@ export default function SpotOrderModal({
             ? shortMsg
             : `Invoice not generated because the items are out of stock. Order ${newOrder.order_number} has been saved as a backorder. ${shortMsg}`);
         }
+        clearDraft();
         onClose();
         if (onOrderCreated) {
           if (dispatchRes) onOrderCreated(newOrder, dispatchRes.invoice, dispatchRes.challan);
@@ -532,6 +582,7 @@ export default function SpotOrderModal({
         }
       } else {
         setIsSubmitting(false);
+        clearDraft();
         onClose();
         if (onOrderCreated) {
           onOrderCreated(newOrder);

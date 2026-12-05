@@ -5,7 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { useDb } from '@/context/DbContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { homePathFor } from '@/lib/useUrlStep';
+import { homePathFor, lastRouteFor } from '@/lib/useUrlStep';
 import { 
   Package, 
   Lock, 
@@ -29,7 +29,8 @@ export default function Home() {
   // Already signed in (for example after pressing Back): go to the app, not the login form
   useEffect(() => {
     if (isAuthLoading || !isAuthenticated) return;
-    const home = homePathFor(currentUser);
+    // Reopen the screen the user was on (the phone may have closed the app in the background)
+    const home = lastRouteFor(currentUser) || homePathFor(currentUser);
     if (home) router.replace(home);
   }, [isAuthLoading, isAuthenticated, currentUser, router]);
 
@@ -183,6 +184,19 @@ export default function Home() {
       setIsLoading(false);
     }
   };
+
+  // Opening the app: show a plain loading screen instead of flashing the login form
+  // while the saved sign-in is being checked or the app is opening.
+  if (isAuthLoading || (isAuthenticated && !successRole && homePathFor(currentUser))) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900 text-slate-100">
+        <div className="inline-flex items-center justify-center p-4 bg-gradient-to-tr from-indigo-600 to-indigo-500 rounded-2xl shadow-xl shadow-indigo-500/25 border border-indigo-400/30 text-white">
+          <Package className="w-9 h-9" />
+        </div>
+        <div className="text-sm font-semibold text-slate-300">Opening Saifee General Stores...</div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col justify-between bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900 text-slate-100 selection:bg-indigo-500 selection:text-white relative overflow-hidden">

@@ -880,8 +880,22 @@ export async function startCloudSession(options: {
   };
   setStatus({ state: 'connecting', message: 'Checking the connection...', businessId: options.businessId, error: undefined, loadTimings: '' });
 
+  // Quick resume: this device already holds a full, up-to-date-enough copy of this company's data
+  // (same data version and scope, a saved checkpoint, master tables already backfilled).
+  // Then open the app from the device copy right away and catch up with the cloud in the background,
+  // instead of making the user wait on the loading screen every time the app is opened.
+  let quickResume = false;
+  try {
+    const scopeTagQ = options.retailerId ? `retailer:${options.retailerId}` : 'full';
+    quickResume =
+      (await getIdbItem<string>(epochKey(options.businessId))) === DATA_EPOCH &&
+      (await getIdbItem<string>(`fmcg_data_scope_v1_${options.businessId}`)) === scopeTagQ &&
+      !!(await getIdbItem<string>(CHECKPOINT_PREFIX + options.businessId)) &&
+      !!(await getIdbItem<string>(`fmcg_normalized_backfill_v2_${options.businessId}`));
+  } catch { quickResume = false; }
+
   // Retry until cloud reachable (app is online-only)
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0; !quickResume; attempt++) {
     if (token !== startToken) return false;
     try {
       if (!isOnline()) throw new TypeError('offline');
@@ -936,6 +950,45 @@ export async function startCloudSession(options: {
       await setIdbItem(CHECKPOINT_PREFIX + options.businessId, '').catch(() => {});
       await setIdbItem(`fmcg_normalized_backfill_v2_${options.businessId}`, '').catch(() => {});
       await setIdbItem(scopeKey, scopeTag);
+    }
+
+    if (quickResume && !purgedForReload && !scopeChanged) {
+      rebuildAllKnown();
+      outbox.forEach(e => {
+        const m = known.get(e.store);
+        if (m && !e.deleted) m.set(e.id, { h: 'pending', biz: e.business_id });
+      });
+      mark('Opened from this device');
+      try { console.info('[CloudLoad] Quick resume:', marks.join(' · ')); } catch { /* ignore */ }
+      ready = true;
+      setStatus({
+        state: outbox.size > 0 ? 'saving' : 'ready',
+        message: outbox.size > 0 ? 'Saving earlier changes to the cloud...' : 'All changes saved to the cloud',
+        lastLoadedAt: new Date().toISOString(),
+        error: undefined
+      });
+      if (onDataChanged) onDataChanged();
+      if (outbox.size > 0) void flushOutbox();
+      pollTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        void pullCloudChanges();
+        void reconcileWithCloud();
+      }, POLL_INTERVAL_MS);
+      // Catch up with the cloud in the background (the app is already usable)
+      void (async () => {
+        try {
+          if (options.sessionBusinessId && options.sessionBusinessId === options.businessId) {
+            const n = await refreshMasterTables();
+            if (n > 0 && token === startToken && onDataChanged) onDataChanged();
+          }
+          if (token !== startToken) return;
+          await pullCloudChanges();
+          if (token === startToken) await reconcileWithCloud();
+        } catch (e: any) {
+          console.warn('[CloudLoad] Background catch-up notice:', e?.message);
+        }
+      })();
+      return true;
     }
 
     // PERFORMANCE: start downloading app_records now, in parallel with the master tables below.

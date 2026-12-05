@@ -45,6 +45,52 @@ export function useUrlStep<T extends string>(
   return [value, set];
 }
 
+const LAST_ROUTE_KEY = 'fmcg_last_route_v1';
+const ROUTE_AREAS: Record<string, string[]> = {
+  admin: ['/admin'],
+  sales: ['/salesperson', '/sales'],
+  staff: ['/staff'],
+  retailer: ['/retailer']
+};
+
+function roleArea(user: { role?: string; profile_type?: string } | null | undefined): string | null {
+  if (!user) return null;
+  const pt = String(user.profile_type || '').toUpperCase();
+  const role = String(user.role || '').toLowerCase();
+  if (pt === 'ADMIN' || pt === 'SUPERUSER' || role === 'admin') return 'admin';
+  if (pt === 'SALESPERSON' || role === 'sales_dist' || role === 'sales_co') return 'sales';
+  if (pt === 'STAFF' || role === 'staff') return 'staff';
+  if (pt === 'RETAILER' || role === 'retailer') return 'retailer';
+  return null;
+}
+
+/** Remember the screen the user is on, so the app can reopen there after the phone closed it in the background. */
+export function rememberRoute(): void {
+  try {
+    const p = window.location.pathname + window.location.search;
+    if (p === '/' || p === '/retailer' || p.startsWith('/api')) return;
+    localStorage.setItem(LAST_ROUTE_KEY, JSON.stringify({ path: p, at: Date.now() }));
+  } catch { /* storage not available */ }
+}
+
+export function forgetRoute(): void {
+  try { localStorage.removeItem(LAST_ROUTE_KEY); } catch { /* ignore */ }
+}
+
+/** The screen this user was last on (same role area, within the last 12 hours), or null. */
+export function lastRouteFor(user: { role?: string; profile_type?: string } | null | undefined): string | null {
+  try {
+    const area = roleArea(user);
+    if (!area) return null;
+    const raw = localStorage.getItem(LAST_ROUTE_KEY);
+    if (!raw) return null;
+    const { path, at } = JSON.parse(raw) as { path: string; at: number };
+    if (!path || typeof path !== 'string' || !path.startsWith('/') || Date.now() - Number(at) > 12 * 3600 * 1000) return null;
+    const pathname = path.split('?')[0];
+    return ROUTE_AREAS[area].some(a => pathname === a || pathname.startsWith(a + '/')) ? path : null;
+  } catch { return null; }
+}
+
 /** Home page for each role (used when someone who is already signed in opens the login page). */
 export function homePathFor(user: { role?: string; profile_type?: string } | null | undefined): string | null {
   if (!user) return null;

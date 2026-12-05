@@ -7,7 +7,7 @@ import { hasWords } from '@/lib/searchWords';
  * Orders of one retailer from any channel are packed together and billed as ONE invoice.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useDb } from '@/context/DbContext';
 import type { Invoice, Order } from '@/lib/db';
@@ -68,6 +68,10 @@ export default function OrdersHub() {
   };
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
   const [spotOpen, setSpotOpen] = useState(false);
+  // The phone closed the app while Counter Sale was open: open it again, with the bill as it was
+  useEffect(() => {
+    try { if (localStorage.getItem('fmcg_counter_sale_open_v1') === '1') setSpotOpen(true); } catch { /* ignore */ }
+  }, []);
   const [sort, setSortState] = useState<OrderSort>('oldest');
   const setSort = (v: OrderSort) => { setSortState(v); setPage(1); };
   const [page, setPage] = useState(1);

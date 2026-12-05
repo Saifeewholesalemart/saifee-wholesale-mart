@@ -987,6 +987,9 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
     try {
       localStorage.removeItem('fmcg_cached_session');
       localStorage.removeItem('saifee_remembered_mobile');
+      localStorage.removeItem('fmcg_last_route_v1');
+      localStorage.removeItem('fmcg_counter_sale_draft_v1');
+      localStorage.removeItem('fmcg_counter_sale_open_v1');
     } catch {}
 
     db.setCurrentUser('');
