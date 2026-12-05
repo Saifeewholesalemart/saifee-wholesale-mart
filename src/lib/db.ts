@@ -218,6 +218,8 @@ export interface Retailer {
   /** opening balance: positive = we will receive, negative = we will pay */
   opening_balance?: number;
   email?: string;
+  /** Party group, e.g. "Khachrod Retail", "Beat 1" (filter in lists and reports) */
+  party_group?: string;
 }
 
 export interface Category {
@@ -4951,6 +4953,7 @@ class FMCGDatabase {
     opening_balance?: number;
     credit_limit?: number;
     active?: boolean;
+    party_group?: string;
   }): Retailer {
     const activeBiz = this.getActiveBusinessCompanyId();
     const retailers = this.getRetailers(activeBiz);
@@ -4985,6 +4988,7 @@ class FMCGDatabase {
         approval_status: 'approved',
         opening_balance: Math.round((Number(data.opening_balance) || 0) * 100) / 100,
         email: data.email?.trim() || undefined,
+        party_group: data.party_group?.trim() || undefined,
         created_at: now
       };
       retailers.unshift(party);
@@ -5000,6 +5004,7 @@ class FMCGDatabase {
       if (data.credit_limit !== undefined) party.credit_limit = Math.max(0, Number(data.credit_limit) || 0);
       if (data.opening_balance !== undefined) party.opening_balance = Math.round((Number(data.opening_balance) || 0) * 100) / 100;
       if (data.active !== undefined) party.active = data.active;
+      if (data.party_group !== undefined) party.party_group = data.party_group.trim() || undefined;
       party.updated_at = now;
     }
 
@@ -5286,7 +5291,7 @@ class FMCGDatabase {
     }[];
     newRetailers?: {
       shop_name: string; owner_name?: string; mobile?: string; city?: string; address?: string; gstin?: string;
-      state_code?: string; credit_limit?: number; active?: boolean;
+      state_code?: string; credit_limit?: number; active?: boolean; party_group?: string;
     }[];
   }): { saved: number; errors: string[] } {
     const errors: string[] = [];
@@ -5354,7 +5359,8 @@ class FMCGDatabase {
         try {
           this.saveParty({
             name: nr.shop_name, contact_name: nr.owner_name, mobile: nr.mobile, city: nr.city, address: nr.address,
-            gstin: nr.gstin, state_code: nr.state_code, credit_limit: nr.credit_limit, active: nr.active !== false
+            gstin: nr.gstin, state_code: nr.state_code, credit_limit: nr.credit_limit, active: nr.active !== false,
+            party_group: nr.party_group
           });
           saved++; partiesChanged = true;
         } catch (e) { errors.push(`New party "${nr.shop_name || ''}": ${msg(e)}`); }
@@ -5404,6 +5410,7 @@ class FMCGDatabase {
       active: updates.active !== undefined ? Boolean(updates.active) : current.active,
       category_access_mode: updates.category_access_mode !== undefined ? updates.category_access_mode : current.category_access_mode,
       assigned_category_ids: updates.assigned_category_ids !== undefined ? updates.assigned_category_ids : current.assigned_category_ids,
+      party_group: updates.party_group !== undefined ? (String(updates.party_group).trim() || undefined) : current.party_group,
       // Always bump updated_at so the cloud sync engine picks this change up — a change that
       // doesn't touch updated_at never gets pushed, and a later pull from another device/session
       // then overwrites it back with the old value (this bit the Active toggle on Manage Profiles).

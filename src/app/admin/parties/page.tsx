@@ -53,6 +53,7 @@ interface FormState {
   gstin: string;
   address: string;
   city: string;
+  party_group: string;
   state_code: string;
   opening: string;
   openingSide: 'receive' | 'pay';
@@ -61,13 +62,14 @@ interface FormState {
 }
 
 const blankForm = (): FormState => ({
-  name: '', contact_name: '', mobile: '', email: '', gstin: '', address: '', city: '',
+  name: '', contact_name: '', mobile: '', email: '', gstin: '', address: '', city: '', party_group: '',
   state_code: getHomeStateCode(), opening: '', openingSide: 'receive', credit_limit: '', active: true
 });
 
 export default function PartiesPage() {
   const { retailers, saveParty, importParties } = useDb() as any;
   const [filter, setFilter] = useState<Filter>('all');
+  const [groupFilter, setGroupFilter] = useState('');
   const [search, setSearch] = useState('');
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState('');
@@ -89,7 +91,8 @@ export default function PartiesPage() {
 
   const rows = useMemo(() => parties
     .filter(p => filter === 'all' || (filter === 'receive' ? (Number(p.outstanding) || 0) > 0 : (Number(p.outstanding) || 0) < 0))
-    .filter(p => !search.trim() || matchWords(search, p.shop_name, p.owner_name, p.mobile, p.gstin, p.city, p.retailer_code))
+    .filter(p => !groupFilter || (groupFilter === '__none__' ? !(p.party_group || '').trim() : (p.party_group || '').trim().toLowerCase() === groupFilter.toLowerCase()))
+    .filter(p => !search.trim() || matchWords(search, p.shop_name, p.owner_name, p.mobile, p.gstin, p.city, p.retailer_code, p.party_group))
     .map(p => {
       const bal = Number(p.outstanding) || 0;
       return {
@@ -98,13 +101,20 @@ export default function PartiesPage() {
         code: p.retailer_code,
         mobile: p.mobile || '',
         city: p.city || '',
+        group: p.party_group || '',
         gstin: p.gstin || '',
         balance: bal,
         active: p.active !== false,
         party: p
       };
     })
-    .sort((a, b) => a.name.localeCompare(b.name)), [parties, filter, search]);
+    .sort((a, b) => a.name.localeCompare(b.name)), [parties, filter, search, groupFilter]);
+
+  const groupNames = useMemo(() => {
+    const m = new Map<string, string>();
+    parties.forEach((p: any) => { const g = String(p.party_group || '').trim(); if (g && !m.has(g.toLowerCase())) m.set(g.toLowerCase(), g); });
+    return Array.from(m.values()).sort((a, b) => a.localeCompare(b));
+  }, [parties]);
 
   const totals = useMemo(() => {
     let receive = 0; let pay = 0;
@@ -128,6 +138,7 @@ export default function PartiesPage() {
       gstin: p.gstin || '',
       address: p.address || '',
       city: p.city || '',
+      party_group: p.party_group || '',
       state_code: p.state_code || getHomeStateCode(),
       opening: ob ? String(Math.abs(ob)) : '',
       openingSide: ob < 0 ? 'pay' : 'receive',
@@ -150,6 +161,7 @@ export default function PartiesPage() {
         gstin: form.gstin,
         address: form.address,
         city: form.city,
+        party_group: form.party_group.trim(),
         state_code: form.state_code,
         opening_balance: form.openingSide === 'pay' ? -amount : amount,
         credit_limit: Number(form.credit_limit) || 0,
@@ -246,7 +258,15 @@ export default function PartiesPage() {
             </button>
           ))}
         </div>
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, mobile, GSTIN, city or code"
+        {groupNames.length > 0 && (
+          <select value={groupFilter} onChange={e => setGroupFilter(e.target.value)}
+            className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:border-indigo-500 max-w-[200px]">
+            <option value="">All groups</option>
+            <option value="__none__">No group</option>
+            {groupNames.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>
+        )}
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, mobile, GSTIN, city, group or code"
           className="flex-1 min-w-[220px] border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white outline-none focus:border-indigo-500" />
       </div>
 
@@ -266,6 +286,7 @@ export default function PartiesPage() {
             ) },
           { header: 'Mobile', key: 'mobile' },
           { header: 'City', key: 'city' },
+          { header: 'Group', key: 'group', render: (r: any) => r.group ? <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 text-xs font-semibold">{r.group}</span> : <span className="text-slate-300">—</span> },
           { header: 'GSTIN', key: 'gstin', render: (r: any) => <span className="font-mono text-xs">{r.gstin || '—'}</span> },
           { header: 'Balance', key: 'balance', format: 'currency',
             render: (r: any) => r.balance === 0
@@ -316,6 +337,12 @@ export default function PartiesPage() {
                 <label className="block">
                   <span className={label}>City</span>
                   <input className={input} value={form.city} onChange={e => set({ city: e.target.value })} />
+                </label>
+                <label className="block">
+                  <span className={label}>Party group</span>
+                  <input className={input} value={form.party_group} list="party-group-list" placeholder="e.g. Khachrod route, Wholesale, Group A"
+                    onChange={e => set({ party_group: e.target.value })} />
+                  <datalist id="party-group-list">{groupNames.map(g => <option key={g} value={g} />)}</datalist>
                 </label>
                 <label className="block">
                   <span className={label}>State</span>

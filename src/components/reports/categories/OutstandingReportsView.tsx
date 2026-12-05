@@ -27,7 +27,7 @@ export default function OutstandingReportsView({
   showCharts,
   onSelectInvoice
 }: OutstandingReportsViewProps) {
-  const [subTab, setSubTab] = useState<'overall' | 'invoice' | 'collection' | 'aging'>('overall');
+  const [subTab, setSubTab] = useState<'overall' | 'groups' | 'invoice' | 'collection' | 'aging'>('overall');
 
   const retailerAging = getRetailerOutstandingAging(filters, dbState, userContext);
   const invoiceRows = getInvoiceWiseSales(filters, dbState, userContext).filter(i => i.outstandingAmount > 0);
@@ -48,6 +48,7 @@ export default function OutstandingReportsView({
 
   const subTabs = [
     { id: 'overall', label: 'Overall Outstanding & Aging', icon: DollarSign },
+    { id: 'groups', label: 'Party Group-wise', icon: Users },
     { id: 'invoice', label: 'Invoice-wise Unpaid Ledger', icon: FileText },
     { id: 'collection', label: 'Payment Collection Register', icon: CreditCard }
   ];
@@ -126,7 +127,7 @@ export default function OutstandingReportsView({
             { header: 'Party Store', render: (r) => (
               <div>
                 <span className="font-bold text-slate-800 block">{r.retailerName}</span>
-                <span className="text-xs text-slate-500 font-medium">{r.retailerCode} &bull; {r.city}</span>
+                <span className="text-xs text-slate-500 font-medium">{r.retailerCode} &bull; {r.city}{r.partyGroup ? <> &bull; <span className="text-indigo-700 font-semibold">{r.partyGroup}</span></> : null}</span>
               </div>
             )},
             { header: 'Total Invoiced', key: 'totalInvoiced', format: 'currency', align: 'right' },
@@ -160,6 +161,41 @@ export default function OutstandingReportsView({
           searchPlaceholder="Search retailer outstanding..."
         />
       )}
+
+      {/* SUB-VIEW: PARTY GROUP-WISE OUTSTANDING */}
+      {subTab === 'groups' && (() => {
+        const map = new Map<string, { group: string; parties: number; withDues: number; totalInvoiced: number; totalPaid: number; outstanding: number; daysAbove90: number }>();
+        retailerAging.forEach(r => {
+          const g = r.partyGroup || 'No group';
+          const row = map.get(g) || { group: g, parties: 0, withDues: 0, totalInvoiced: 0, totalPaid: 0, outstanding: 0, daysAbove90: 0 };
+          row.parties++;
+          if (r.outstanding > 0) row.withDues++;
+          row.totalInvoiced += r.totalInvoiced;
+          row.totalPaid += r.totalPaid;
+          row.outstanding += r.outstanding;
+          row.daysAbove90 += r.daysAbove90;
+          map.set(g, row);
+        });
+        const groupRows = Array.from(map.values()).sort((a, b) => b.outstanding - a.outstanding);
+        return (
+          <ReportTable
+            columns={[
+              { header: 'Party Group', key: 'group', render: (r) => <span className="font-bold text-slate-800">{r.group}</span> },
+              { header: 'Parties', key: 'parties', format: 'number', align: 'center' },
+              { header: 'Parties with dues', key: 'withDues', format: 'number', align: 'center' },
+              { header: 'Total Invoiced', key: 'totalInvoiced', format: 'currency', align: 'right' },
+              { header: 'Total Paid', key: 'totalPaid', format: 'currency', align: 'right' },
+              { header: 'Outstanding', key: 'outstanding', format: 'currency', align: 'right', render: (r) => (
+                <span className="font-extrabold text-red-600">{formatINR(r.outstanding)}</span>
+              )},
+              { header: '90+ Days', key: 'daysAbove90', format: 'currency', align: 'right' }
+            ]}
+            data={groupRows}
+            totals={{ group: 'TOTALS', totalInvoiced, totalPaid, outstanding: totalOutstanding, daysAbove90: agingTotals.daysAbove90 }}
+            searchPlaceholder="Search party group..."
+          />
+        );
+      })()}
 
       {/* SUB-VIEW 2: INVOICE-WISE OUTSTANDING */}
       {subTab === 'invoice' && (

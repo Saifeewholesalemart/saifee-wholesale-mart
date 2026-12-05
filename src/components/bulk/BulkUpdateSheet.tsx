@@ -76,6 +76,7 @@ export default function BulkUpdateSheet() {
   // Full screen: the sheet covers the whole window (menu hidden)
   const [full, setFull] = useState(false);
   const [query, setQuery] = useState('');
+  const [groupFilter, setGroupFilter] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [edits, setEdits] = useState<Edits>({});
   // Rows added with "+ Add ..." (saved as new records when Save changes is pressed)
@@ -147,6 +148,7 @@ export default function BulkUpdateSheet() {
         { key: 'shop_name', label: 'Party name', type: 'text', width: 260, validate: vRequired },
         { key: 'owner_name', label: 'Owner', type: 'text', width: 150 },
         { key: 'mobile', label: 'Mobile', type: 'text', width: 130, validate: vMobile },
+        { key: 'party_group', label: 'Party group', type: 'text', width: 150 },
         { key: 'city', label: 'City', type: 'text', width: 120 },
         { key: 'address', label: 'Address', type: 'text', width: 220 },
         { key: 'gstin', label: 'GSTIN', type: 'text', width: 160, validate: vGstin },
@@ -159,10 +161,10 @@ export default function BulkUpdateSheet() {
         id: r.id,
         values: {
           retailer_code: str(r.retailer_code), shop_name: str(r.shop_name), owner_name: str(r.owner_name), mobile: str(r.mobile),
-          city: str(r.city), address: str(r.address), gstin: str(r.gstin), state_code: str(r.state_code),
+          party_group: str(r.party_group), city: str(r.city), address: str(r.address), gstin: str(r.gstin), state_code: str(r.state_code),
           credit_limit: str(r.credit_limit ?? 0), outstanding: str(Math.round((Number(r.outstanding) || 0) * 100) / 100), active: yesNo(r.active)
         },
-        search: `${r.shop_name} ${r.owner_name} ${r.retailer_code} ${r.city} ${r.mobile} ${r.gstin || ''}`
+        search: `${r.shop_name} ${r.owner_name} ${r.retailer_code} ${r.city} ${r.party_group || ''} ${r.mobile} ${r.gstin || ''}`
       }));
       return { cols, rows, hint: 'Balance is changed only through bills and payments, so it cannot be edited here.' };
     }
@@ -239,9 +241,15 @@ export default function BulkUpdateSheet() {
   // Search looks at every column (name, city, mobile, address, GSTIN, rates...), including unsaved edits
   const rows = useMemo(() => {
     const q = deferredQuery.trim();
-    if (!q) return allRows;
+    const g = tab === 'parties' ? groupFilter : '';
+    if (!q && !g) return allRows;
     return allRows.filter(r => {
       if (r.id.startsWith('new:')) return true; // rows being added stay visible
+      if (g) {
+        const pg = (edits[r.id]?.party_group ?? r.values.party_group ?? '').trim();
+        if (g === '__none__' ? pg !== '' : pg.toLowerCase() !== g.toLowerCase()) return false;
+      }
+      if (!q) return true;
       const vals = cols.map(c => {
         const v = edits[r.id]?.[c.key] ?? r.values[c.key] ?? '';
         if (c.key === 'category' && v === '__many__') return r.meta?.catLabel || '';
@@ -249,7 +257,13 @@ export default function BulkUpdateSheet() {
       });
       return matchWords(q, r.search, ...vals);
     });
-  }, [allRows, deferredQuery, cols, edits]);
+  }, [allRows, deferredQuery, cols, edits, tab, groupFilter]);
+  const groupNames = useMemo(() => {
+    const m = new Map<string, string>();
+    (retailers || []).forEach((r: any) => { const g = String(r.party_group || '').trim(); if (g && !m.has(g.toLowerCase())) m.set(g.toLowerCase(), g); });
+    Object.values(edits).forEach((e: any) => { const g = String(e?.party_group || '').trim(); if (g && !m.has(g.toLowerCase())) m.set(g.toLowerCase(), g); });
+    return Array.from(m.values()).sort((a, b) => a.localeCompare(b));
+  }, [retailers, edits]);
   const rowById = useMemo(() => new Map(allRows.map(r => [r.id, r])), [allRows]);
   const isNewRow = (row: SheetRow) => row.id.startsWith('new:');
 
@@ -322,7 +336,7 @@ export default function BulkUpdateSheet() {
   const switchTab = (t: Tab) => {
     if (t === tab) return;
     if (changedCount > 0 && !window.confirm(`${changedCount} change(s) are not saved. Switch and lose them?`)) return;
-    setTab(t); setFreeze(DEFAULT_FREEZE[t]); setEdits({}); setNewRows([]); setSelected(new Set()); setActive({ r: 0, c: 0 }); setEditing(null); setQuery(''); setNotice(null); setFillCol(''); setFillValue('');
+    setTab(t); setFreeze(DEFAULT_FREEZE[t]); setEdits({}); setNewRows([]); setSelected(new Set()); setActive({ r: 0, c: 0 }); setEditing(null); setQuery(''); setGroupFilter(''); setNotice(null); setFillCol(''); setFillValue('');
     gridRef.current?.scrollTo({ top: 0 });
   };
 
@@ -436,7 +450,7 @@ export default function BulkUpdateSheet() {
     const blank: Record<Tab, Record<string, string>> = {
       items: { name: '', brand: '', category: '', mrp: '', selling_price: '', purchase_price: '', gst_percent: '18', hsn: '',
         units_per_box_carton: '1', trading_unit: 'Box', barcode: '', min_stock_level: '', active: 'Yes' },
-      parties: { retailer_code: 'New', shop_name: '', owner_name: '', mobile: '', city: '', address: '', gstin: '', state_code: '23',
+      parties: { retailer_code: 'New', shop_name: '', owner_name: '', mobile: '', party_group: '', city: '', address: '', gstin: '', state_code: '23',
         credit_limit: '0', outstanding: '0', active: 'Yes' },
       categories: { name: '', description: '', items: '0', active: 'Yes' },
       brands: {}, stock: {}
@@ -475,7 +489,7 @@ export default function BulkUpdateSheet() {
       if (tab === 'parties') payload.newRetailers = newRows.map(r => {
         const v = merged(r);
         return {
-          shop_name: v.shop_name.trim(), owner_name: v.owner_name.trim(), mobile: v.mobile.trim(), city: v.city.trim(), address: v.address.trim(),
+          shop_name: v.shop_name.trim(), owner_name: v.owner_name.trim(), mobile: v.mobile.trim(), party_group: (v.party_group || '').trim(), city: v.city.trim(), address: v.address.trim(),
           gstin: v.gstin.trim().toUpperCase(), state_code: v.state_code.trim(), credit_limit: num(v.credit_limit) ?? 0, active: v.active === 'Yes'
         };
       });
@@ -551,7 +565,7 @@ export default function BulkUpdateSheet() {
     return (
       <input ref={el => { inputRef.current = el; }} value={editing ?? ''} onChange={e => setEditing(e.target.value)}
         inputMode={col.type === 'number' || col.key === 'gst_percent' ? 'decimal' : col.type === 'int' ? 'numeric' : undefined}
-        list={col.options && col.type === 'select' && col.key !== 'gst_percent' ? `bulk-list-${col.key}` : undefined}
+        list={col.key === 'party_group' ? 'bulk-list-party_group' : col.options && col.type === 'select' && col.key !== 'gst_percent' ? `bulk-list-${col.key}` : undefined}
         autoComplete="off"
         autoFocus
         onFocus={e => { const n = e.currentTarget.value.length; e.currentTarget.setSelectionRange(n, n); }}
@@ -574,6 +588,10 @@ export default function BulkUpdateSheet() {
           {c.options!.filter(o => o.value !== '').map(o => <option key={o.value} value={o.label} />)}
         </datalist>
       ))}
+
+      {tab === 'parties' && (
+        <datalist id="bulk-list-party_group">{groupNames.map(g => <option key={g} value={g} />)}</datalist>
+      )}
 
       {/* Title + tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -617,6 +635,17 @@ export default function BulkUpdateSheet() {
         <input type="search" value={query} onChange={e => { setQuery(e.target.value); setActive({ r: 0, c: active.c }); gridRef.current?.scrollTo({ top: 0 }); }}
           placeholder={`Search ${TABS.find(t => t.key === tab)!.label.toLowerCase()}...`}
           className="h-10 flex-1 min-w-[220px] px-3 rounded-lg border border-slate-300 bg-white text-sm outline-none focus:border-indigo-600" />
+        {tab === 'parties' && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <span className="font-semibold">Group</span>
+            <select value={groupFilter} onChange={e => { setGroupFilter(e.target.value); setActive({ r: 0, c: active.c }); gridRef.current?.scrollTo({ top: 0 }); }}
+              className="h-10 px-2 rounded-lg border border-slate-300 bg-white text-sm max-w-[180px]">
+              <option value="">All groups</option>
+              <option value="__none__">No group</option>
+              {groupNames.map(g => <option key={g} value={g}>{g}</option>)}
+            </select>
+          </label>
+        )}
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <span className="font-semibold">Freeze</span>
           <select value={freeze} onChange={e => setFreeze(Number(e.target.value))} className="h-10 px-2 rounded-lg border border-slate-300 bg-white text-sm">

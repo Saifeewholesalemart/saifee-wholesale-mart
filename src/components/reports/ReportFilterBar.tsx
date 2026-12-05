@@ -6,7 +6,7 @@ import {
   ChevronDown, X, Building2, Tag, ShoppingBag, UserCheck, Store, 
   Clock, DollarSign, Eye, EyeOff, FileSpreadsheet, FileText, Layers, Users, Search
 } from 'lucide-react';
-import { DatePreset, ReportFilterState, DbState, UserContext } from '@/lib/reportsEngine';
+import { DatePreset, ReportFilterState, DbState, UserContext, getPartyGroups } from '@/lib/reportsEngine';
 import { exportToCSV, exportToExcel, copyTableToClipboard, printReport, ExportColumn } from '@/lib/exportUtils';
 
 interface ReportFilterBarProps {
@@ -59,6 +59,8 @@ export default function ReportFilterBar({
     )
   ).sort();
 
+  const partyGroups = getPartyGroups(dbState.retailers as any[]);
+
   // Active filter count for badge
   const getActiveFilterCount = () => {
     let count = 0;
@@ -69,6 +71,7 @@ export default function ReportFilterBar({
     if (filters.brand) count++;
     if (filters.productId) count++;
     if (filters.retailerId) count++;
+    if (filters.partyGroup) count++;
     if (filters.salespersonId) count++;
     if (filters.paymentStatus && filters.paymentStatus !== 'All') count++;
     if (filters.orderStatus && filters.orderStatus !== 'All') count++;
@@ -86,6 +89,7 @@ export default function ReportFilterBar({
       category: undefined,
       companyId: undefined,
       retailerId: undefined,
+      partyGroup: undefined,
       salespersonId: undefined,
       brand: undefined,
       productId: undefined
@@ -149,6 +153,13 @@ export default function ReportFilterBar({
     activeChips.push({
       label: `Party: ${r?.shop_name || filters.retailerId}`,
       onRemove: () => onChange({ ...filters, retailerId: undefined })
+    });
+  }
+
+  if (filters.partyGroup) {
+    activeChips.push({
+      label: `Party group: ${filters.partyGroup}`,
+      onRemove: () => onChange({ ...filters, partyGroup: undefined })
     });
   }
 
@@ -327,6 +338,22 @@ export default function ReportFilterBar({
                   {dbState.retailers.map(r => (
                     <option key={r.id} value={r.id}>{r.shop_name} {r.city ? `(${r.city})` : ''}</option>
                   ))}
+                </select>
+              </div>
+            )}
+
+            {/* Party group (desktop quick access) */}
+            {userContext.role !== 'retailer' && partyGroups.length > 0 && (
+              <div className="hidden lg:flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700">
+                <Users className="w-3.5 h-3.5 text-slate-400" />
+                <select
+                  value={filters.partyGroup || ''}
+                  onChange={(e) => onChange({ ...filters, partyGroup: e.target.value || undefined })}
+                  className="bg-transparent border-none outline-none text-slate-800 cursor-pointer text-xs max-w-[150px] truncate"
+                  aria-label="Party group"
+                >
+                  <option value="">All Party Groups</option>
+                  {partyGroups.map(g => <option key={g} value={g}>{g}</option>)}
                 </select>
               </div>
             )}
@@ -635,6 +662,21 @@ export default function ReportFilterBar({
                     {dbState.retailers.map(r => (
                       <option key={r.id} value={r.id}>{r.shop_name} {r.city ? `(${r.city})` : ''}</option>
                     ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Party group */}
+              {userContext.role !== 'retailer' && partyGroups.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 block">Party Group</label>
+                  <select
+                    value={filters.partyGroup || ''}
+                    onChange={(e) => onChange({ ...filters, partyGroup: e.target.value || undefined })}
+                    className="w-full p-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-800 outline-none"
+                  >
+                    <option value="">All Party Groups</option>
+                    {partyGroups.map(g => <option key={g} value={g}>{g}</option>)}
                   </select>
                 </div>
               )}

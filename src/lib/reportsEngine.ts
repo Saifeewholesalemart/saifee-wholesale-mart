@@ -142,6 +142,8 @@ export interface ReportFilterState {
   productId?: string;
   variantPacking?: string;
   retailerId?: string;
+  /** Party group (Parties / Bulk Update): only parties of this group */
+  partyGroup?: string;
   salespersonId?: string;
   paymentStatus?: 'All' | 'Paid' | 'Partial' | 'Unpaid';
   orderStatus?: string;
@@ -456,6 +458,28 @@ export function isOrderMatchingSearch(
 // UNIVERSAL INVOICE REPORT FILTER HELPER
 // ----------------------------------------------------
 
+// Party group of each party, looked up once per parties list
+const partyGroupCache = new WeakMap<object, Map<string, string>>();
+function partyGroupMap(db: DbState): Map<string, string> {
+  let m = partyGroupCache.get(db.retailers);
+  if (!m) {
+    m = new Map(db.retailers.map(r => [r.id, String((r as any).party_group || '').trim().toLowerCase()]));
+    partyGroupCache.set(db.retailers, m);
+  }
+  return m;
+}
+/** True when there is no group filter, or the party belongs to the chosen group */
+export function inPartyGroup(retailerId: string | undefined, group: string | undefined, db: DbState): boolean {
+  if (!group) return true;
+  return partyGroupMap(db).get(String(retailerId || '')) === group.trim().toLowerCase();
+}
+/** All party groups in use, sorted */
+export function getPartyGroups(retailers: { party_group?: string }[]): string[] {
+  const seen = new Map<string, string>();
+  retailers.forEach(r => { const g = String(r.party_group || '').trim(); if (g && !seen.has(g.toLowerCase())) seen.set(g.toLowerCase(), g); });
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+}
+
 export function isInvoiceMatchingReportFilters(
   inv: Invoice,
   f: ReportFilterState,
@@ -465,6 +489,7 @@ export function isInvoiceMatchingReportFilters(
   if (!isDateInRange(inv.date, dateRange)) return false;
   if (f.searchQuery && !isInvoiceMatchingSearch(inv, f.searchQuery, db)) return false;
   if (f.retailerId && inv.retailer_id !== f.retailerId) return false;
+  if (f.partyGroup && !inPartyGroup(inv.retailer_id, f.partyGroup, db)) return false;
   if (f.salespersonId && !isInvoiceMatchingSalesperson(inv, f.salespersonId, db)) return false;
 
   if (f.paymentStatus === 'Paid' && inv.outstanding_amount > 0) return false;
@@ -592,6 +617,7 @@ export function getSalesSummary(filters: ReportFilterState, db: DbState, user: U
     if (!isDateInRange(sr.return_date, dateRange)) return;
     const retailerId = sr.retailer_id || db.invoices.find(i => i.id === sr.invoice_id)?.retailer_id;
     if (f.retailerId && retailerId !== f.retailerId) return;
+    if (f.partyGroup && !inPartyGroup(retailerId, f.partyGroup, db)) return;
     const inv = db.invoices.find(i => i.id === sr.invoice_id);
     if (f.salespersonId && (!inv || !isInvoiceMatchingSalesperson(inv, f.salespersonId, db))) return;
 
@@ -760,6 +786,7 @@ export function getProductWiseSales(filters: ReportFilterState, db: DbState, use
     if (!isDateInRange(sr.return_date, dateRange)) return;
     const retailerId = sr.retailer_id || db.invoices.find(i => i.id === sr.invoice_id)?.retailer_id;
     if (f.retailerId && retailerId !== f.retailerId) return;
+    if (f.partyGroup && !inPartyGroup(retailerId, f.partyGroup, db)) return;
     const inv = db.invoices.find(i => i.id === sr.invoice_id);
     if (f.salespersonId && (!inv || !isInvoiceMatchingSalesperson(inv, f.salespersonId, db))) return;
 
@@ -947,6 +974,7 @@ export function getDailySales(filters: ReportFilterState, db: DbState, user: Use
     if (!isDateInRange(sr.return_date, dateRange)) return;
     const retailerId = sr.retailer_id || db.invoices.find(i => i.id === sr.invoice_id)?.retailer_id;
     if (f.retailerId && retailerId !== f.retailerId) return;
+    if (f.partyGroup && !inPartyGroup(retailerId, f.partyGroup, db)) return;
     const inv = db.invoices.find(i => i.id === sr.invoice_id);
     if (f.salespersonId && (!inv || !isInvoiceMatchingSalesperson(inv, f.salespersonId, db))) return;
 
@@ -1118,6 +1146,7 @@ export function getMonthlySales(filters: ReportFilterState, db: DbState, user: U
     if (!isDateInRange(sr.return_date, dateRange)) return;
     const retailerId = sr.retailer_id || db.invoices.find(i => i.id === sr.invoice_id)?.retailer_id;
     if (f.retailerId && retailerId !== f.retailerId) return;
+    if (f.partyGroup && !inPartyGroup(retailerId, f.partyGroup, db)) return;
     const inv = db.invoices.find(i => i.id === sr.invoice_id);
     if (f.salespersonId && (!inv || !isInvoiceMatchingSalesperson(inv, f.salespersonId, db))) return;
 
@@ -1316,6 +1345,7 @@ export function getQuarterlySales(filters: ReportFilterState, db: DbState, user:
     if (!isDateInRange(sr.return_date, dateRange)) return;
     const retailerId = sr.retailer_id || db.invoices.find(i => i.id === sr.invoice_id)?.retailer_id;
     if (f.retailerId && retailerId !== f.retailerId) return;
+    if (f.partyGroup && !inPartyGroup(retailerId, f.partyGroup, db)) return;
     const inv = db.invoices.find(i => i.id === sr.invoice_id);
     if (f.salespersonId && (!inv || !isInvoiceMatchingSalesperson(inv, f.salespersonId, db))) return;
 
@@ -1518,6 +1548,7 @@ function collectReturnAdjustments(f: ReportFilterState, db: DbState, dateRange: 
     const inv = sr.invoice_id ? db.invoices.find(i => i.id === sr.invoice_id) : undefined;
     const retailerId = sr.retailer_id || inv?.retailer_id || '';
     if (f.retailerId && retailerId !== f.retailerId) return;
+    if (f.partyGroup && !inPartyGroup(retailerId, f.partyGroup, db)) return;
     if (f.salespersonId && (!inv || !isInvoiceMatchingSalesperson(inv, f.salespersonId, db))) return;
     (sr.items || []).forEach((sri: any) => {
       const prod = byId(db.products).get(sri.product_id);
@@ -1970,6 +2001,7 @@ export function getRetailerSalesSummary(filters: ReportFilterState, db: DbState,
 
   db.retailers.forEach(r => {
     if (f.retailerId && r.id !== f.retailerId) return;
+    if (f.partyGroup && !inPartyGroup(r.id, f.partyGroup, db)) return;
     retMap.set(r.id, {
       orderCount: 0,
       invoiceCount: 0,
@@ -2041,6 +2073,7 @@ export interface RetailerOutstandingAgingRow {
   retailerName: string;
   retailerCode: string;
   city: string;
+  partyGroup: string;
   totalInvoiced: number;
   totalPaid: number;
   totalCreditNotes: number;
@@ -2061,6 +2094,7 @@ export function getRetailerOutstandingAging(filters: ReportFilterState, db: DbSt
 
   return db.retailers
     .filter(r => (f.retailerId ? r.id === f.retailerId : true))
+    .filter(r => inPartyGroup(r.id, f.partyGroup, db))
     .filter(r => {
       if (!f.salespersonId) return true;
       // Check if retailer is associated with this salesperson via invoices or orders
@@ -2136,6 +2170,7 @@ export function getRetailerOutstandingAging(filters: ReportFilterState, db: DbSt
         retailerName: ret.shop_name,
         retailerCode: ret.retailer_code,
         city: ret.city || '',
+        partyGroup: String((ret as any).party_group || '').trim(),
         totalInvoiced: Math.round(totalInvoiced),
         totalPaid: Math.round(totalPaid),
         totalCreditNotes: Math.round(totalCreditNotes),
@@ -3204,6 +3239,7 @@ export function getPaymentCollection(filters: ReportFilterState, db: DbState, us
     .filter(p => {
       if (!isDateInRange(p.date, dateRange)) return false;
       if (f.retailerId && p.retailer_id !== f.retailerId) return false;
+      if (f.partyGroup && !inPartyGroup(p.retailer_id, f.partyGroup, db)) return false;
       return true;
     })
     .map(p => {
@@ -3334,6 +3370,7 @@ export function getOrderSummary(filters: ReportFilterState, db: DbState, user: U
     .filter(o => {
       if (!isDateInRange(o.order_date, dateRange)) return false;
       if (f.retailerId && o.retailer_id !== f.retailerId) return false;
+      if (f.partyGroup && !inPartyGroup(o.retailer_id, f.partyGroup, db)) return false;
       if (f.salespersonId && !isOrderMatchingSalesperson(o, f.salespersonId, db)) return false;
       if (f.orderStatus && f.orderStatus !== 'All' && o.status !== f.orderStatus) return false;
 
