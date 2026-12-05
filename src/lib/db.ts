@@ -5278,11 +5278,25 @@ class FMCGDatabase {
     categories?: { id: string; updates: { name?: string; description?: string; active?: boolean } }[];
     brandRenames?: { from: string; to: string }[];
     stock?: { productId: string; godownId: string; newQty: number }[];
+    newCategories?: { name: string; description?: string; active?: boolean }[];
+    newProducts?: {
+      name: string; brand?: string; categoryId?: string | null; mrp?: number; selling_price?: number; purchase_price?: number;
+      gst_percent?: number; hsn?: string; units_per_box_carton?: number; trading_unit?: string; barcode?: string;
+      min_stock_level?: number; active?: boolean;
+    }[];
+    newRetailers?: {
+      shop_name: string; owner_name?: string; mobile?: string; city?: string; address?: string; gstin?: string;
+      state_code?: string; credit_limit?: number; active?: boolean;
+    }[];
   }): { saved: number; errors: string[] } {
     const errors: string[] = [];
     let saved = 0;
     const msg = (e: any) => (e && e.message) || String(e);
     this.runBatch(() => {
+      for (const c of changes.newCategories || []) {
+        try { this.createCategory(c.name, c.description, c.active !== false); saved++; }
+        catch (e) { errors.push(`New category "${c.name}": ${msg(e)}`); }
+      }
       for (const c of changes.categories || []) {
         try { if (this.updateCategory(c.id, c.updates)) saved++; else errors.push(`Category not found (${c.id})`); }
         catch (e) { errors.push(`Category "${c.updates.name || c.id}": ${msg(e)}`); }
@@ -5298,6 +5312,30 @@ class FMCGDatabase {
           saved++;
         } catch (e) { errors.push(`Item "${p.updates.name || p.id}": ${msg(e)}`); }
       }
+      for (const np of changes.newProducts || []) {
+        try {
+          const name = (np.name || '').trim();
+          if (!name) throw new Error('Enter the item name.');
+          const pcs = Math.max(1, Math.round(Number(np.units_per_box_carton) || 1));
+          const created = this.createProduct(name, (np.brand || '').trim() || 'General', String(pcs), np.hsn || '', Number(np.gst_percent) || 0,
+            Number(np.mrp) || 0, Number(np.selling_price) || 0, np.categoryId ? [np.categoryId] : undefined);
+          const extra: Partial<Product> = {
+            brand: (np.brand || '').trim(),
+            purchase_price: Number(np.purchase_price) || 0,
+            trading_unit: np.trading_unit || (pcs > 1 ? 'Box' : 'Piece'),
+            units_per_box_carton: pcs,
+            min_stock_level: np.min_stock_level,
+            active: np.active !== false
+          };
+          if (np.mrp !== undefined) extra.mrp = Number(np.mrp) || 0;
+          if (np.selling_price !== undefined) extra.selling_price = Number(np.selling_price) || 0;
+          if ((np.barcode || '').trim()) extra.barcode = np.barcode!.trim();
+          if (np.categoryId !== undefined) extra.category = np.categoryId ? (categoryName.get(np.categoryId) || '') : '';
+          this.updateProduct(created.id, extra);
+          if (np.categoryId) this.setProductCategories(created.id, [np.categoryId]);
+          saved++;
+        } catch (e) { errors.push(`New item "${np.name || ''}": ${msg(e)}`); }
+      }
       for (const b of changes.brandRenames || []) {
         const to = b.to.trim();
         if (!to) { errors.push(`Brand "${b.from}": the new name is empty`); continue; }
@@ -5311,6 +5349,15 @@ class FMCGDatabase {
       for (const r of changes.retailers || []) {
         try { if (this.updateRetailer(r.id, r.updates)) { saved++; partiesChanged = true; } else errors.push(`Party not found (${r.id})`); }
         catch (e) { errors.push(`Party "${r.updates.shop_name || r.id}": ${msg(e)}`); }
+      }
+      for (const nr of changes.newRetailers || []) {
+        try {
+          this.saveParty({
+            name: nr.shop_name, contact_name: nr.owner_name, mobile: nr.mobile, city: nr.city, address: nr.address,
+            gstin: nr.gstin, state_code: nr.state_code, credit_limit: nr.credit_limit, active: nr.active !== false
+          });
+          saved++; partiesChanged = true;
+        } catch (e) { errors.push(`New party "${nr.shop_name || ''}": ${msg(e)}`); }
       }
       if (partiesChanged) {
         try { this.syncPartySuppliers(); } catch (e) { errors.push(`Party suppliers: ${msg(e)}`); }

@@ -78,6 +78,9 @@ export default function BulkUpdateSheet() {
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [edits, setEdits] = useState<Edits>({});
+  // Rows added with "+ Add ..." (saved as new records when Save changes is pressed)
+  const [newRows, setNewRows] = useState<SheetRow[]>([]);
+  const newCounter = useRef(0);
   const [active, setActive] = useState<{ r: number; c: number }>({ r: 0, c: 0 });
   const [editing, setEditing] = useState<string | null>(null); // text being typed in the active cell
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -232,11 +235,23 @@ export default function BulkUpdateSheet() {
   }, [tab, products, retailers, categories, productCategories, inventory, godowns, categoryOptions, catIdsByProduct, catName]);
 
   const { cols } = sheet;
+  const allRows = useMemo(() => [...newRows, ...sheet.rows], [newRows, sheet.rows]);
+  // Search looks at every column (name, city, mobile, address, GSTIN, rates...), including unsaved edits
   const rows = useMemo(() => {
     const q = deferredQuery.trim();
-    return q ? sheet.rows.filter(r => matchWords(q, r.search)) : sheet.rows;
-  }, [sheet.rows, deferredQuery]);
-  const rowById = useMemo(() => new Map(sheet.rows.map(r => [r.id, r])), [sheet.rows]);
+    if (!q) return allRows;
+    return allRows.filter(r => {
+      if (r.id.startsWith('new:')) return true; // rows being added stay visible
+      const vals = cols.map(c => {
+        const v = edits[r.id]?.[c.key] ?? r.values[c.key] ?? '';
+        if (c.key === 'category' && v === '__many__') return r.meta?.catLabel || '';
+        return c.options ? (c.options.find(o => o.value === v)?.label ?? v) : v;
+      });
+      return matchWords(q, r.search, ...vals);
+    });
+  }, [allRows, deferredQuery, cols, edits]);
+  const rowById = useMemo(() => new Map(allRows.map(r => [r.id, r])), [allRows]);
+  const isNewRow = (row: SheetRow) => row.id.startsWith('new:');
 
   // ------------------------------------------------------------------ edit state helpers
   const valueOf = useCallback((row: SheetRow, key: string) => edits[row.id]?.[key] ?? row.values[key] ?? '', [edits]);
@@ -283,17 +298,18 @@ export default function BulkUpdateSheet() {
     });
   }, [rowById]);
 
-  const changedCount = useMemo(() => Object.values(edits).reduce((s, r) => s + Object.keys(r).length, 0), [edits]);
+  const changedCount = useMemo(() => Object.entries(edits).reduce((s, [id, r]) => s + (id.startsWith('new:') ? 0 : Object.keys(r).length), 0) + newRows.length, [edits, newRows]);
   const invalidCount = useMemo(() => {
     let n = 0;
     Object.keys(edits).forEach(id => {
       const row = rowById.get(id);
-      if (!row) return;
+      if (!row || isNewRow(row)) return;
       cols.forEach(c => { if (edits[id][c.key] !== undefined && errorOf(row, c)) n++; });
     });
+    newRows.forEach(row => cols.forEach(c => { if (c.type !== 'readonly' && errorOf(row, c)) n++; }));
     return n;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edits, rowById, cols]);
+  }, [edits, rowById, cols, newRows]);
 
   // Unsaved changes: warn before leaving the page
   useEffect(() => {
@@ -306,7 +322,7 @@ export default function BulkUpdateSheet() {
   const switchTab = (t: Tab) => {
     if (t === tab) return;
     if (changedCount > 0 && !window.confirm(`${changedCount} change(s) are not saved. Switch and lose them?`)) return;
-    setTab(t); setFreeze(DEFAULT_FREEZE[t]); setEdits({}); setSelected(new Set()); setActive({ r: 0, c: 0 }); setEditing(null); setQuery(''); setNotice(null); setFillCol(''); setFillValue('');
+    setTab(t); setFreeze(DEFAULT_FREEZE[t]); setEdits({}); setNewRows([]); setSelected(new Set()); setActive({ r: 0, c: 0 }); setEditing(null); setQuery(''); setNotice(null); setFillCol(''); setFillValue('');
     gridRef.current?.scrollTo({ top: 0 });
   };
 
@@ -360,9 +376,9 @@ export default function BulkUpdateSheet() {
     if (editing !== null && row && col) setCell(row.id, col.key, col.options ? resolveTyped(col, editing) : editing.trim() === '' && col.type !== 'text' ? '' : editing);
     setEditing(null);
     if (dr || dc) move(dr, dc);
-    requestAnimationFrame(() => gridRef.current?.focus());
+    gridRef.current?.focus(); // at once, so fast typing after Tab / Enter is not lost
   };
-  const cancel = () => { setEditing(null); requestAnimationFrame(() => gridRef.current?.focus()); };
+  const cancel = () => { setEditing(null); gridRef.current?.focus(); };
 
   useEffect(() => {
     if (editing !== null) requestAnimationFrame(() => {
@@ -414,12 +430,60 @@ export default function BulkUpdateSheet() {
     setNotice({ tone: 'ok', text: `Value put in ${selected.size - skipped} row(s)${skipped ? `, ${skipped} skipped (locked)` : ''}. Press Save changes to keep it.` });
   };
 
+  // ------------------------------------------------------------------ add new rows
+  const ADD_LABEL: Partial<Record<Tab, string>> = { items: '+ Add item', parties: '+ Add party', categories: '+ Add category' };
+  const addRow = () => {
+    const blank: Record<Tab, Record<string, string>> = {
+      items: { name: '', brand: '', category: '', mrp: '', selling_price: '', purchase_price: '', gst_percent: '18', hsn: '',
+        units_per_box_carton: '1', trading_unit: 'Box', barcode: '', min_stock_level: '', active: 'Yes' },
+      parties: { retailer_code: 'New', shop_name: '', owner_name: '', mobile: '', city: '', address: '', gstin: '', state_code: '23',
+        credit_limit: '0', outstanding: '0', active: 'Yes' },
+      categories: { name: '', description: '', items: '0', active: 'Yes' },
+      brands: {}, stock: {}
+    };
+    if (!ADD_LABEL[tab]) return;
+    const row: SheetRow = { id: `new:${++newCounter.current}`, values: blank[tab], search: '', meta: { catCount: 0 } };
+    setNewRows(prev => [row, ...prev]);
+    const firstEditable = Math.max(0, cols.findIndex(c => c.type !== 'readonly'));
+    setActive({ r: 0, c: firstEditable });
+    setEditing('');
+    gridRef.current?.scrollTo({ top: 0, left: 0 });
+  };
+  const removeNewRow = (id: string) => {
+    setNewRows(prev => prev.filter(r => r.id !== id));
+    setEdits(prev => { const n = { ...prev }; delete n[id]; return n; });
+    setEditing(null);
+  };
+
   // ------------------------------------------------------------------ save
   const save = () => {
     if (changedCount === 0 || invalidCount > 0) return;
     const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
     const payload: any = {};
-    const ids = Object.keys(edits);
+    const ids = Object.keys(edits).filter(id => !id.startsWith('new:'));
+    const merged = (row: SheetRow) => ({ ...row.values, ...(edits[row.id] || {}) });
+    if (newRows.length) {
+      if (tab === 'items') payload.newProducts = newRows.map(r => {
+        const v = merged(r);
+        return {
+          name: v.name.trim(), brand: v.brand.trim(), categoryId: v.category || null, mrp: num(v.mrp), selling_price: num(v.selling_price),
+          purchase_price: num(v.purchase_price), gst_percent: Number(v.gst_percent) || 0, hsn: v.hsn.trim(),
+          units_per_box_carton: Math.max(1, Number(v.units_per_box_carton) || 1), trading_unit: v.trading_unit, barcode: v.barcode.trim(),
+          min_stock_level: num(v.min_stock_level), active: v.active === 'Yes'
+        };
+      });
+      if (tab === 'parties') payload.newRetailers = newRows.map(r => {
+        const v = merged(r);
+        return {
+          shop_name: v.shop_name.trim(), owner_name: v.owner_name.trim(), mobile: v.mobile.trim(), city: v.city.trim(), address: v.address.trim(),
+          gstin: v.gstin.trim().toUpperCase(), state_code: v.state_code.trim(), credit_limit: num(v.credit_limit) ?? 0, active: v.active === 'Yes'
+        };
+      });
+      if (tab === 'categories') payload.newCategories = newRows.map(r => {
+        const v = merged(r);
+        return { name: v.name.trim(), description: v.description.trim(), active: v.active === 'Yes' };
+      });
+    }
     if (tab === 'items') {
       payload.products = ids.map(id => {
         const e = edits[id];
@@ -458,6 +522,7 @@ export default function BulkUpdateSheet() {
     }
     const res = bulkUpdateMasters(payload);
     setEdits({});
+    setNewRows([]);
     setEditing(null);
     setNotice(res.errors.length
       ? { tone: 'error', text: `${res.saved} saved, ${res.errors.length} could not be saved:`, errors: res.errors }
@@ -466,7 +531,7 @@ export default function BulkUpdateSheet() {
 
   const undoAll = () => {
     if (changedCount > 0 && !window.confirm(`Undo all ${changedCount} change(s)?`)) return;
-    setEdits({}); setEditing(null); setNotice(null);
+    setEdits({}); setNewRows([]); setEditing(null); setNotice(null);
   };
 
   // ------------------------------------------------------------------ render
@@ -517,6 +582,12 @@ export default function BulkUpdateSheet() {
           <p className={full ? 'hidden' : 'text-sm text-slate-600'}>Edit many records like an Excel sheet. Changes are saved only when you press Save changes.</p>
         </div>
         <div className="flex items-center gap-2">
+          {ADD_LABEL[tab] && (
+            <button type="button" onClick={addRow}
+              className="h-10 px-4 rounded-lg border border-emerald-600 bg-emerald-50 text-sm font-bold text-emerald-800 hover:bg-emerald-100">
+              {ADD_LABEL[tab]}
+            </button>
+          )}
           <button type="button" onClick={() => setFull(f => !f)}
             className="h-10 px-4 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700"
             title={full ? 'Show the menu again' : 'Hide the menu and use the whole screen'}>
@@ -553,7 +624,7 @@ export default function BulkUpdateSheet() {
             {cols.slice(0, Math.min(5, cols.length - 1)).map((c, i) => <option key={c.key} value={i + 1}>Up to “{c.label}”</option>)}
           </select>
         </label>
-        <span className="text-sm text-slate-600">{rows.length.toLocaleString('en-IN')} of {sheet.rows.length.toLocaleString('en-IN')} rows</span>
+        <span className="text-sm text-slate-600">{rows.length.toLocaleString('en-IN')} of {allRows.length.toLocaleString('en-IN')} rows</span>
       </div>
 
       {/* Fill selected rows */}
@@ -633,14 +704,23 @@ export default function BulkUpdateSheet() {
             return (
               <div key={row.id} className={`absolute left-0 flex border-b border-slate-200 text-sm ${isSel ? 'bg-indigo-50/60' : ''}`}
                 style={{ top: (r + 1) * ROW_H, height: ROW_H, width: totalW }} role="row">
-                <div className={`sticky left-0 z-10 border-r border-slate-300 flex items-center justify-center text-xs ${r === active.r ? 'bg-indigo-100 text-indigo-900 font-bold' : 'bg-slate-100 text-slate-500'}`} style={{ width: NUM_W }}>{r + 1}</div>
+                {isNewRow(row) ? (
+                  <div className="sticky left-0 z-10 border-r border-slate-300 flex items-center justify-center gap-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-800" style={{ width: NUM_W }}>
+                    New
+                    <button type="button" aria-label="Remove this new row" title="Remove this new row" onMouseDown={e => e.preventDefault()} onClick={() => removeNewRow(row.id)}
+                      className="w-4 h-4 leading-none rounded text-emerald-900 hover:bg-emerald-200">×</button>
+                  </div>
+                ) : (
+                  <div className={`sticky left-0 z-10 border-r border-slate-300 flex items-center justify-center text-xs ${r === active.r ? 'bg-indigo-100 text-indigo-900 font-bold' : 'bg-slate-100 text-slate-500'}`} style={{ width: NUM_W }}>{r + 1}</div>
+                )}
                 <div className="sticky z-10 bg-white border-r border-slate-300 flex items-center justify-center" style={{ width: CHECK_W, left: NUM_W }}>
                   <input type="checkbox" aria-label={`Tick row ${r + 1}`} checked={isSel} onChange={() => toggleRow(row.id)} className="w-4 h-4" />
                 </div>
                 {cols.map((col, c) => {
                   const isActive = r === active.r && c === active.c;
                   const changed = edits[row.id]?.[col.key] !== undefined;
-                  const err = changed ? errorOf(row, col) : null;
+                  const fresh = isNewRow(row);
+                  const err = (changed || (fresh && col.type !== 'readonly')) ? errorOf(row, col) : null;
                   const locked = isLocked(row, col);
                   return (
                     <div key={col.key} role="gridcell"
@@ -648,7 +728,7 @@ export default function BulkUpdateSheet() {
                       onDoubleClick={() => { setActive({ r, c }); if (!locked) setEditing(editTextOf(row, col)); }}
                       className={`relative flex items-center px-2 border-r border-slate-200 overflow-hidden
                         ${col.align === 'right' ? 'justify-end text-right' : ''}
-                        ${err ? 'bg-red-100 text-red-900' : changed ? 'bg-amber-100' : locked ? 'bg-slate-50 text-slate-500' : c < frozenN ? (isSel ? 'bg-indigo-50' : 'bg-white') : ''}
+                        ${err ? 'bg-red-100 text-red-900' : fresh ? 'bg-emerald-50' : changed ? 'bg-amber-100' : locked ? 'bg-slate-50 text-slate-500' : c < frozenN ? (isSel ? 'bg-indigo-50' : 'bg-white') : ''}
                         ${c < frozenN ? 'sticky z-[6] font-medium' : ''} ${c === frozenN - 1 ? 'border-r-2 border-r-slate-400 shadow-[4px_0_6px_-4px_rgba(15,23,42,0.25)]' : ''}
                         ${isActive ? `outline outline-2 -outline-offset-2 outline-indigo-600 ${c < frozenN ? 'z-[7]' : 'z-[5]'}` : ''}`}
                       style={{ width: col.width, ...(c < frozenN ? { left: colLeft[c] } : {}) }} title={err || displayOf(row, col)}>
