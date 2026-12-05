@@ -2890,7 +2890,9 @@ class FMCGDatabase {
     const now = new Date().toISOString();
     if (topUp) {
       // Nothing changes on the order except the extra packed pieces
-      if (packedPieces > 0) {
+      const wasRepack = !!order.flow_repack;
+      order.flow_repack = false;
+      if (packedPieces > 0 || wasRepack) {
         order.updated_at = now;
         this.saveOrders(orders, activeBiz);
       }
@@ -7450,8 +7452,11 @@ class FMCGDatabase {
     const order = orders.find(o => o.id === orderId);
     if (!order) throw new Error('Order not found.');
     if (order.status === 'Cancelled') throw new Error('This order is cancelled.');
-    if (order.flow_ready_to_bill) throw new Error('Make the bill for the packed pieces first.');
-    if (!(order.items || []).some(it => flowRemainingQty(it) > 0)) throw new Error('Nothing is left to pack on this order.');
+    // An order whose packed part is waiting for the bill can still get its short pieces packed (top-up)
+    const anyLeft = order.flow_ready_to_bill
+      ? (order.items || []).some(it => flowShortQty(order, it) > 0)
+      : (order.items || []).some(it => flowRemainingQty(it) > 0);
+    if (!anyLeft) throw new Error('Nothing is left to pack on this order.');
     order.flow_repack = true;
     order.updated_at = new Date().toISOString();
     this.saveOrders(orders, activeBiz);

@@ -57,6 +57,16 @@ export default function OrdersHub() {
   const [filter, setFilter] = useState<OrderFilter>(EMPTY_FILTER);
   const [showFilters, setShowFilters] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  /** Backorder: pack the short pieces now (the goods are in the shop) and go straight to the packing screen */
+  const startPacking = (o: Order) => {
+    try { flowSendToPacking(o.id); } catch (e: any) { alert(e?.message || 'Could not send to packing.'); return; }
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('pack', flowShopKey(o));
+      window.history.pushState(null, '', url.toString());
+    }
+    setTab('to_pack');
+  };
   const [detailParam, setDetailParam] = useUrlStep<string>('order', '', null);
   const detailId = detailParam || null;
   const detailPushed = React.useRef(false);
@@ -368,7 +378,7 @@ export default function OrdersHub() {
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap justify-between gap-2">
             <h2 className="text-base font-bold text-slate-900">Backorder</h2>
-            <span className="text-sm text-slate-600">These pieces come back to To Pack when stock is entered, with the shop's next order, or when you press Pack now.</span>
+            <span className="text-sm text-slate-600">These pieces come back to To Pack when stock is entered or with the shop's next order. If the goods are already in the shop, press Start packing.</span>
           </div>
           <div className="overflow-x-auto">
             <table className="m-cards w-full min-w-[720px] text-sm border-collapse">
@@ -401,14 +411,12 @@ export default function OrdersHub() {
                     </td>
                     <td data-label="" className="m-actions px-5 py-3 text-right">
                       <div className="flex flex-wrap justify-end gap-2">
-                        {!o.flow_ready_to_bill && (
-                          <button type="button" onClick={() => { try { flowSendToPacking(o.id); } catch (e: any) { alert(e?.message || 'Could not send to packing.'); } }}
-                            title="Use this when the goods are in the shop but the stock is not entered yet"
-                            className="min-h-9 px-3 rounded-lg border border-indigo-700 text-indigo-800 bg-white hover:bg-indigo-50 text-sm font-bold">
-                            Pack now
-                          </button>
-                        )}
-                        <button type="button" onClick={() => setDetailId(o.id)} className="min-h-9 px-3 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-bold">
+                        <button type="button" onClick={() => startPacking(o)}
+                          title="Use this when the goods are in the shop but the stock is not entered yet"
+                          className="min-h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold">
+                          Start packing
+                        </button>
+                        <button type="button" onClick={() => setDetailId(o.id)} className="min-h-9 px-3 rounded-lg border border-slate-300 text-slate-800 bg-white hover:bg-slate-50 text-sm font-semibold">
                           Open / Close short
                         </button>
                       </div>

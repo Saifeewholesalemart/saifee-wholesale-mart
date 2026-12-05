@@ -83,6 +83,8 @@ export default function PackerPanel({ compact = false, filter, sort = 'oldest', 
         const k = flowShopKey(o);
         const g = map.get(k);
         if (g && !g.some(x => x.id === o.id)) map.set(k, [o, ...g]);
+        // Sent here with "Start packing" from the Backorder tab: show it even if the shop has no other order to pack
+        else if (!g && o.flow_repack) map.set(k, [o]);
       });
     const list = Array.from(map.entries()).map(([key, list]) => ({ key, orders: list }));
     return sortByOrderSort(list, sort, {
