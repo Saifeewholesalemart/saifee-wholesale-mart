@@ -14,7 +14,7 @@ import {
   computeFreeStockByProduct, flowCustomerStatus, flowChannelLabel
 } from '@/lib/db';
 import LastBillingRatesModal from '@/components/LastBillingRatesModal';
-import SmartSearchBar from '@/components/SmartSearchBar';
+import CatalogSearchWindow from '@/components/CatalogSearchWindow';
 import PendingItemWarningCard, { CartPendingSummaryBanner } from '@/components/orders/PendingItemWarningCard';
 import PendingDeliveryWarningModal from '@/components/orders/PendingDeliveryWarningModal';
 import { useUrlStep } from '@/lib/useUrlStep';
@@ -531,15 +531,14 @@ export default function RetailerDashboard() {
             {/* STEP 1: CATALOG VIEW */}
             {orderStep === 'catalog' && (
               <div className="space-y-4">
-                <SmartSearchBar
+                <CatalogSearchWindow
                   value={searchTerm}
                   onChange={setSearchTerm}
                   placeholder="Search products in catalog..."
-                  entityFilter={['product', 'category']}
-                  size="md"
-                />
-
-                {retailerCategoriesList.length > 1 && (
+                  cartCount={cartItemCount}
+                  resultCount={catalogProducts.length}
+                  toolbar={
+                retailerCategoriesList.length > 1 && (
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
                     {retailerCategoriesList.map(cat => (
                       <button
@@ -555,8 +554,9 @@ export default function RetailerDashboard() {
                       </button>
                     ))}
                   </div>
-                )}
-
+                )
+                  }
+                >
                 <div className="space-y-3">
                   {visibleCatalog.map(p => {
                     const lots = getLotsCached(p.id);
@@ -587,6 +587,7 @@ export default function RetailerDashboard() {
                     </div>
                   )}
                 </div>
+                </CatalogSearchWindow>
               </div>
             )}
 

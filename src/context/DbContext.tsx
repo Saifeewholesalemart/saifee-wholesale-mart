@@ -48,6 +48,9 @@ export interface SalespersonCartItem {
   looseQty: number;
   cartonDiscount: number;
   looseDiscount: number;
+  /** Rate typed by the salesperson (empty = listed rate) */
+  cartonRate?: number;
+  looseRate?: number;
 }
 
 interface DbContextType {

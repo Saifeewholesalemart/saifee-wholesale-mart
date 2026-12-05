@@ -14,6 +14,7 @@ import {
 import { Product, Retailer, Order, formatQuantityDisplay, splitBaseQuantity, calculateItemAmounts, PendingOrderItemWarning, getProductTradeMode, isWalkInRetailerId, computeFreeStockByProduct, flowCustomerStatus, isCustomerParty } from '@/lib/db';
 import LastBillingRatesModal from '@/components/LastBillingRatesModal';
 import SmartSearchBar from '@/components/SmartSearchBar';
+import CatalogSearchWindow from '@/components/CatalogSearchWindow';
 import AddRetailerModal from '@/components/AddRetailerModal';
 import PendingItemWarningCard, { CartPendingSummaryBanner } from '@/components/orders/PendingItemWarningCard';
 import PendingDeliveryWarningModal from '@/components/orders/PendingDeliveryWarningModal';
@@ -260,16 +261,17 @@ export default function SalesDashboard() {
   const getCartItem = (cartKey: string): SalespersonCartItem => {
     const [prodId] = cartKey.includes('__mrp_') ? cartKey.split('__mrp_') : [cartKey, ''];
     const prod = products.find(p => p.id === prodId);
-    const defaultCartonDisc = prod?.carton_discount ?? 0;
-    const defaultLooseDisc = prod?.loose_discount ?? 0;
-
+    void prod;
+    // No discount any more: the salesperson types the rate for the party. Empty rate = listed rate.
     const raw = cart[cartKey];
-    if (!raw) return { cartonQty: 0, looseQty: 0, cartonDiscount: defaultCartonDisc, looseDiscount: defaultLooseDisc };
+    if (!raw) return { cartonQty: 0, looseQty: 0, cartonDiscount: 0, looseDiscount: 0 };
     return {
       cartonQty: Number(raw.cartonQty ?? raw.quantity ?? 0),
       looseQty: Number(raw.looseQty ?? 0),
-      cartonDiscount: raw.cartonDiscount !== undefined ? Number(raw.cartonDiscount) : (raw.discount !== undefined ? Number(raw.discount) : defaultCartonDisc),
-      looseDiscount: raw.looseDiscount !== undefined ? Number(raw.looseDiscount) : defaultLooseDisc
+      cartonDiscount: 0,
+      looseDiscount: 0,
+      cartonRate: raw.cartonRate != null ? Number(raw.cartonRate) : undefined,
+      looseRate: raw.looseRate != null ? Number(raw.looseRate) : undefined
     };
   };
 
@@ -310,14 +312,29 @@ export default function SalesDashboard() {
     setCart(updated);
   };
 
-  const handleUpdateDiscount = (cartKey: string, type: 'carton' | 'loose', disc: number) => {
+  /** Rate typed by the salesperson (per carton or per piece). undefined = back to the listed rate. */
+  const handleUpdateRate = (cartKey: string, type: 'carton' | 'loose', rate: number | undefined) => {
     const current = getCartItem(cartKey);
     const updated = { ...cart };
     updated[cartKey] = {
       ...current,
-      [type === 'carton' ? 'cartonDiscount' : 'looseDiscount']: Math.max(0, disc)
+      [type === 'carton' ? 'cartonRate' : 'looseRate']: rate === undefined || isNaN(rate) ? undefined : Math.max(0, rate)
     };
     setCart(updated);
+  };
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  /** Rates used for a cart line: the typed rate if there is one, else the listed rate. */
+  const effRates = (cItem: SalespersonCartItem, prod: Product, lot: { selling_price?: number }) => {
+    const units = prod.units_per_box_carton || 1;
+    const listCarton = lot.selling_price || prod.selling_price;
+    const manualLoose = prod.loose_price_mode === 'manual' && prod.loose_selling_price != null;
+    const listLoose = manualLoose ? (prod.loose_selling_price as number) : listCarton / units;
+    const cEnt = cItem.cartonRate != null && cItem.cartonRate > 0;
+    const lEnt = cItem.looseRate != null && cItem.looseRate > 0;
+    const cartonRate = cEnt ? round2(cItem.cartonRate as number) : listCarton;
+    const looseRate = lEnt ? round2(cItem.looseRate as number) : (cEnt && !manualLoose ? round2(cartonRate / units) : listLoose);
+    return { cartonRate, looseRate, entered: cEnt || lEnt };
   };
 
   // PERFORMANCE: stable helpers (always use the latest cart) so unchanged cards are not redrawn
@@ -327,12 +344,12 @@ export default function SalesDashboard() {
     if (!v) { v = getProductMrpLots(productId) as SalesLot[]; lotsCache.set(productId, v); }
     return v;
   };
-  const latest = useRef({ getCartItem, handleUpdateQty, handleSetQty, handleUpdateDiscount });
-  latest.current = { getCartItem, handleUpdateQty, handleSetQty, handleUpdateDiscount };
+  const latest = useRef({ getCartItem, handleUpdateQty, handleSetQty, handleUpdateRate });
+  latest.current = { getCartItem, handleUpdateQty, handleSetQty, handleUpdateRate };
   const getCartItemStable = useCallback((k: string) => latest.current.getCartItem(k), []);
   const handleUpdateQtyStable = useCallback((k: string, t: 'carton' | 'loose', d: number) => latest.current.handleUpdateQty(k, t, d), []);
   const handleSetQtyStable = useCallback((k: string, t: 'carton' | 'loose', v: number) => latest.current.handleSetQty(k, t, v), []);
-  const handleUpdateDiscountStable = useCallback((k: string, t: 'carton' | 'loose', v: number) => latest.current.handleUpdateDiscount(k, t, v), []);
+  const handleUpdateRateStable = useCallback((k: string, t: 'carton' | 'loose', v: number | undefined) => latest.current.handleUpdateRate(k, t, v), []);
 
   // Cart aggregate metrics
   const cartItemKeys = Object.keys(cart).filter(k => {
@@ -354,11 +371,8 @@ export default function SalesDashboard() {
       const targetMrp = mrpPart ? parseFloat(mrpPart) : prod.mrp;
       const lots = getProductMrpLots(prodId);
       const lot = lots.find(l => l.mrp === targetMrp) || { mrp: targetMrp, selling_price: prod.selling_price, purchase_rate: prod.purchase_price };
-      const cartonRate = lot.selling_price || prod.selling_price;
       const unitsPerPack = prod.units_per_box_carton || 1;
-      const looseRate = prod.loose_price_mode === 'manual' && prod.loose_selling_price != null
-        ? prod.loose_selling_price
-        : (cartonRate / unitsPerPack);
+      const { cartonRate, looseRate } = effRates(getCartItem(cartKey), prod, lot);
 
       const cItem = getCartItem(cartKey);
       const amounts = calculateItemAmounts(
@@ -366,8 +380,8 @@ export default function SalesDashboard() {
         cItem.looseQty,
         cartonRate,
         looseRate,
-        cItem.cartonDiscount,
-        cItem.looseDiscount,
+        0,
+        0,
         prod.gst_percent
       );
 
@@ -381,6 +395,10 @@ export default function SalesDashboard() {
   };
 
   const { subtotal, discountTotal, gstTotal, grand } = getCartTotals();
+  const hasZeroRate = cartItemKeys.some(k => {
+    const c = getCartItem(k);
+    return (c.cartonRate != null && c.cartonRate <= 0) || (c.looseRate != null && c.looseRate <= 0);
+  });
 
   // Dynamic Pending Order Warnings check
   const currentCartToCheck = cartItemKeys.map(cartKey => {
@@ -402,7 +420,7 @@ export default function SalesDashboard() {
     : [];
 
   const handlePlaceOrderClick = () => {
-    if (!selectedRetailer) return;
+    if (!selectedRetailer || hasZeroRate) return;
 
     const warnings = getPendingItemsForRetailer(selectedRetailer.id, currentCartToCheck);
     if (warnings.length > 0) {
@@ -425,10 +443,7 @@ export default function SalesDashboard() {
       const cItem = getCartItem(cartKey);
 
       const unitsPerPack = prod.units_per_box_carton || 1;
-      const cartonRate = lot.selling_price || prod.selling_price;
-      const looseRate = prod.loose_price_mode === 'manual' && prod.loose_selling_price != null
-        ? prod.loose_selling_price
-        : (cartonRate / unitsPerPack);
+      const { cartonRate, looseRate } = effRates(getCartItem(cartKey), prod, lot);
 
       const baseQty = (cItem.cartonQty * unitsPerPack) + cItem.looseQty;
       const amounts = calculateItemAmounts(
@@ -436,8 +451,8 @@ export default function SalesDashboard() {
         cItem.looseQty,
         cartonRate,
         looseRate,
-        cItem.cartonDiscount,
-        cItem.looseDiscount,
+        0,
+        0,
         prod.gst_percent
       );
 
@@ -456,15 +471,16 @@ export default function SalesDashboard() {
         units_per_box_carton: unitsPerPack,
         carton_rate: cartonRate,
         loose_rate: looseRate,
-        carton_discount: cItem.cartonDiscount,
-        loose_discount: cItem.looseDiscount,
+        carton_discount: 0,
+        loose_discount: 0,
         base_price: cartonRate,
-        discount: cItem.cartonDiscount,
+        discount: 0,
         discount_amount: amounts.discountAmount,
         final_price: amounts.finalRate,
         gst_percent: prod.gst_percent,
         gst_amount: amounts.gstAmount,
-        total_amount: amounts.netTotal
+        total_amount: amounts.netTotal,
+        sales_entered_rate: effRates(cItem, prod, lot).entered || undefined
       };
     });
 
@@ -517,8 +533,9 @@ export default function SalesDashboard() {
         repeatedCart[k] = {
           cartonQty: cQty,
           looseQty: lQty,
-          cartonDiscount: item.carton_discount ?? item.discount ?? 0,
-          looseDiscount: item.loose_discount ?? 0
+          cartonDiscount: 0,
+          looseDiscount: 0,
+          ...((item as any).sales_entered_rate ? { cartonRate: item.carton_rate ?? undefined, looseRate: item.loose_rate ?? undefined } : {})
         };
       }
     });
@@ -646,17 +663,17 @@ export default function SalesDashboard() {
                       <span>+ Register New Shop</span>
                     </button>
                   </div>
-                  
-                  <SmartSearchBar
-                    value={retailerSearch}
-                    onChange={setRetailerSearch}
-                    placeholder="Search shop name, code, owner, city..."
-                    entityFilter={['retailer']}
-                    size="sm"
-                  />
                 </div>
 
-                <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                <CatalogSearchWindow
+                  value={retailerSearch}
+                  onChange={setRetailerSearch}
+                  placeholder="Search shop name, code, owner, city..."
+                  kind="shop"
+                  entityFilter={['retailer']}
+                  resultCount={retailerMatches.length}
+                >
+                <div className="space-y-2.5 md:max-h-[380px] md:overflow-y-auto md:pr-1">
                   {filteredRetailers.length === 0 ? (
                     <div className="p-6 text-center bg-white rounded-xl border border-slate-200 space-y-3">
                       <div className="w-10 h-10 rounded-full bg-cyan-50 text-cyan-600 flex items-center justify-center mx-auto">
@@ -735,6 +752,7 @@ export default function SalesDashboard() {
                     </p>
                   )}
                 </div>
+                </CatalogSearchWindow>
               </div>
             )}
 
@@ -771,35 +789,30 @@ export default function SalesDashboard() {
                   </div>
                 </div>
 
-                {/* Filters Row */}
-                <div className="flex gap-2 items-center">
-                  <div className="flex-1">
-                    <SmartSearchBar
-                      value={productSearch}
-                      onChange={setProductSearch}
-                      placeholder="Search catalog products..."
-                      entityFilter={['product', 'category']}
-                      size="sm"
-                    />
-                  </div>
+                <CatalogSearchWindow
+                  value={productSearch}
+                  onChange={setProductSearch}
+                  placeholder="Search catalog products..."
+                  cartCount={cartTotalItemCount}
+                  resultCount={filteredProducts.length}
+                  toolbar={
                   <select
                     value={selectedCategory}
                     onChange={(e) => setSelectedCategory(e.target.value)}
-                    className="border border-slate-200 bg-white rounded-lg p-2 text-xs font-semibold text-slate-600 outline-none"
+                    className="w-full h-11 border border-slate-200 bg-white rounded-lg px-2.5 text-sm font-semibold text-slate-700 outline-none"
                   >
                     {categoriesList.map(cat => (
                       <option key={cat} value={cat}>{cat}</option>
                     ))}
                   </select>
-                </div>
-
-                {/* Catalogue Grid */}
+                  }
+                >
                 <div className="space-y-3">
                   {visibleProducts.map(p => {
                     const lots = getLotsCached(p.id);
                     const cartSig = lots.map(l => {
                       const c = getCartItem(`${p.id}__mrp_${l.mrp}`);
-                      return `${l.mrp}:${c.cartonQty}:${c.looseQty}:${c.cartonDiscount}:${c.looseDiscount}`;
+                      return `${l.mrp}:${c.cartonQty}:${c.looseQty}:${c.cartonRate ?? ''}:${c.looseRate ?? ''}`;
                     }).join('|');
                     return (
                       <SalesProductCard
@@ -811,7 +824,7 @@ export default function SalesDashboard() {
                         getCartItem={getCartItemStable}
                         handleUpdateQty={handleUpdateQtyStable}
                         handleSetQty={handleSetQtyStable}
-                        handleUpdateDiscount={handleUpdateDiscountStable}
+                        handleUpdateRate={handleUpdateRateStable}
                         setSelectedProductMrp={setSelectedProductMrp}
                         setRateHistoryProduct={setRateHistoryProduct}
                       />
@@ -823,6 +836,7 @@ export default function SalesDashboard() {
                     </div>
                   )}
                 </div>
+                </CatalogSearchWindow>
               </div>
             )}
 
@@ -853,11 +867,8 @@ export default function SalesDashboard() {
                         const targetMrp = mrpPart ? parseFloat(mrpPart) : prod.mrp;
                         const lots = getProductMrpLots(prodId);
                         const lot = lots.find(l => l.mrp === targetMrp) || { mrp: targetMrp, selling_price: prod.selling_price, purchase_rate: prod.purchase_price };
-                        const cartonRate = lot.selling_price || prod.selling_price;
                         const unitsPerPack = prod.units_per_box_carton || 1;
-                        const looseRate = prod.loose_price_mode === 'manual' && prod.loose_selling_price != null
-                          ? prod.loose_selling_price
-                          : (cartonRate / unitsPerPack);
+                        const { cartonRate, looseRate } = effRates(getCartItem(cartKey), prod, lot);
                         const tradeModeInfo = getProductTradeMode(prod);
                         const allowCarton = tradeModeInfo.allowCarton;
                         const allowPieces = tradeModeInfo.allowPieces;
@@ -870,8 +881,8 @@ export default function SalesDashboard() {
                           cItem.looseQty,
                           cartonRate,
                           looseRate,
-                          cItem.cartonDiscount,
-                          cItem.looseDiscount,
+                          0,
+                          0,
                           prod.gst_percent
                         );
 
@@ -1015,9 +1026,11 @@ export default function SalesDashboard() {
                       </div>
                     </div>
 
+                    {hasZeroRate && <p className="text-xs font-bold text-red-600 text-center">A rate must be more than 0. Fix the highlighted rate, or clear it to use the listed rate.</p>}
                     <button
+                      disabled={hasZeroRate}
                       onClick={() => setOrderStep('confirm')}
-                      className="w-full py-3 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl text-xs font-bold shadow-md shadow-cyan-900/10 transition-all text-center cursor-pointer"
+                      className="w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl text-xs font-bold shadow-md shadow-cyan-900/10 transition-all text-center cursor-pointer"
                     >
                       Go to Order Confirmation
                     </button>
@@ -1077,11 +1090,8 @@ export default function SalesDashboard() {
                       const targetMrp = mrpPart ? parseFloat(mrpPart) : prod.mrp;
                       const lots = getProductMrpLots(prodId);
                       const lot = lots.find(l => l.mrp === targetMrp) || { mrp: targetMrp, selling_price: prod.selling_price, purchase_rate: prod.purchase_price };
-                      const cartonRate = lot.selling_price || prod.selling_price;
                       const unitsPerPack = prod.units_per_box_carton || 1;
-                      const looseRate = prod.loose_price_mode === 'manual' && prod.loose_selling_price != null
-                        ? prod.loose_selling_price
-                        : (cartonRate / unitsPerPack);
+                      const { cartonRate, looseRate } = effRates(getCartItem(cartKey), prod, lot);
 
                       const cItem = getCartItem(cartKey);
                       const baseQty = (cItem.cartonQty * unitsPerPack) + cItem.looseQty;
@@ -1090,8 +1100,8 @@ export default function SalesDashboard() {
                         cItem.looseQty,
                         cartonRate,
                         looseRate,
-                        cItem.cartonDiscount,
-                        cItem.looseDiscount,
+                        0,
+                        0,
                         prod.gst_percent
                       );
 
@@ -1933,12 +1943,12 @@ interface SalesCardProps {
   getCartItem: (cartKey: string) => SalespersonCartItem;
   handleUpdateQty: (cartKey: string, type: 'carton' | 'loose', delta: number) => void;
   handleSetQty: (cartKey: string, type: 'carton' | 'loose', val: number) => void;
-  handleUpdateDiscount: (cartKey: string, type: 'carton' | 'loose', disc: number) => void;
+  handleUpdateRate: (cartKey: string, type: 'carton' | 'loose', rate: number | undefined) => void;
   setSelectedProductMrp: React.Dispatch<React.SetStateAction<{ [productId: string]: number }>>;
   setRateHistoryProduct: (p: Product) => void;
 }
 const SalesProductCard = React.memo(function SalesProductCard({
-  p, lots, selectedMrp, getCartItem, handleUpdateQty, handleSetQty, handleUpdateDiscount, setSelectedProductMrp, setRateHistoryProduct
+  p, lots, selectedMrp, getCartItem, handleUpdateQty, handleSetQty, handleUpdateRate, setSelectedProductMrp, setRateHistoryProduct
 }: SalesCardProps) {
                     const activeMrp = selectedMrp || lots[0]?.mrp || p.mrp;
                     const activeLot = lots.find(l => l.mrp === activeMrp) || lots[0] || {
@@ -2035,11 +2045,6 @@ const SalesProductCard = React.memo(function SalesProductCard({
                             {allowCarton && (
                               <div>
                                 <span className="text-sm font-black text-slate-900 block">₹{cartonRate.toFixed(2)}/{p.trading_unit}</span>
-                                {p.carton_discount ? (
-                                  <span className="text-[11px] font-bold text-emerald-600 block">
-                                    ₹{(cartonRate - p.carton_discount).toFixed(2)} net (-₹{p.carton_discount} disc)
-                                  </span>
-                                ) : null}
                               </div>
                             )}
                             {allowPieces && (
@@ -2047,11 +2052,6 @@ const SalesProductCard = React.memo(function SalesProductCard({
                                 <span className={`text-xs font-bold text-emerald-700 block ${allowCarton ? 'mt-0.5' : 'text-sm font-black text-slate-900'}`}>
                                   ₹{looseRate.toFixed(2)}/{p.base_unit || 'Pc'}
                                 </span>
-                                {isPieceOnly && p.loose_discount ? (
-                                  <span className="text-[11px] font-bold text-emerald-600 block">
-                                    ₹{(looseRate - p.loose_discount).toFixed(2)} net (-₹{p.loose_discount} disc)
-                                  </span>
-                                ) : null}
                               </div>
                             )}
                             <span className={`text-xs font-bold block mt-1 ${stock > 0 ? 'text-slate-600' : 'text-red-500'}`}>
@@ -2060,7 +2060,7 @@ const SalesProductCard = React.memo(function SalesProductCard({
                           </div>
                         </div>
 
-                        {/* Dual Steppers & Discount Inputs with Direct Numeric Entry */}
+                        {/* Dual Steppers & Rate Inputs with Direct Numeric Entry */}
                         <div className="border-t border-slate-100 pt-2.5 space-y-2">
                           {/* Cartons row - Only display if allowCarton */}
                           {allowCarton && (
@@ -2097,17 +2097,19 @@ const SalesProductCard = React.memo(function SalesProductCard({
                               </div>
 
                               {cItem.cartonQty > 0 && (
-                                <div className="flex items-center gap-1">
-                                  <span className="text-xs font-bold text-slate-600">Disc (₹/{p.trading_unit}):</span>
+                                <label className="flex items-center gap-1.5">
+                                  <span className="text-xs font-bold text-slate-600">Rate (₹/{p.trading_unit}):</span>
                                   <input
                                     type="number"
+                                    inputMode="decimal"
                                     min="0"
-                                    placeholder="0"
-                                    value={cItem.cartonDiscount || ''}
-                                    onChange={(e) => handleUpdateDiscount(cartKey, 'carton', parseFloat(e.target.value) || 0)}
-                                    className="w-14 border border-slate-250 bg-white rounded text-center py-0.5 font-bold text-xs"
+                                    step="any"
+                                    placeholder={cartonRate.toFixed(2)}
+                                    value={cItem.cartonRate ?? ''}
+                                    onChange={(e) => handleUpdateRate(cartKey, 'carton', e.target.value === '' ? undefined : parseFloat(e.target.value))}
+                                    className={`w-24 sm:w-20 h-10 sm:h-7 border bg-white rounded text-center font-black text-base sm:text-xs text-slate-900 focus:outline-none focus:border-cyan-500 ${cItem.cartonRate != null && cItem.cartonRate <= 0 ? 'border-red-400' : 'border-slate-300'}`}
                                   />
-                                </div>
+                                </label>
                               )}
                             </div>
                           )}
@@ -2147,17 +2149,19 @@ const SalesProductCard = React.memo(function SalesProductCard({
                               </div>
 
                               {cItem.looseQty > 0 && (
-                                <div className="flex items-center gap-1">
-                                  <span className="text-xs font-bold text-emerald-800">Disc (₹/{p.base_unit || 'Pc'}):</span>
+                                <label className="flex items-center gap-1.5">
+                                  <span className="text-xs font-bold text-emerald-800">Rate (₹/{p.base_unit || 'Pc'}):</span>
                                   <input
                                     type="number"
+                                    inputMode="decimal"
                                     min="0"
-                                    placeholder="0"
-                                    value={cItem.looseDiscount || ''}
-                                    onChange={(e) => handleUpdateDiscount(cartKey, 'loose', parseFloat(e.target.value) || 0)}
-                                    className="w-14 border border-emerald-200 bg-white rounded text-center py-0.5 font-bold text-xs"
+                                    step="any"
+                                    placeholder={looseRate.toFixed(2)}
+                                    value={cItem.looseRate ?? ''}
+                                    onChange={(e) => handleUpdateRate(cartKey, 'loose', e.target.value === '' ? undefined : parseFloat(e.target.value))}
+                                    className={`w-24 sm:w-20 h-10 sm:h-7 border bg-white rounded text-center font-black text-base sm:text-xs text-slate-900 focus:outline-none focus:border-emerald-500 ${cItem.looseRate != null && cItem.looseRate <= 0 ? 'border-red-400' : 'border-emerald-200'}`}
                                   />
-                                </div>
+                                </label>
                               )}
                             </div>
                           )}
