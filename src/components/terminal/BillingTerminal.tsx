@@ -349,18 +349,12 @@ export default function BillingTerminal() {
       any: recentBillingRates(pastInvoices, retailers, activeLine.productId, { limit: 5 })
     };
   }, [active, activeLine, invoices, retailers, tab.customerId, tab.invoiceId]);
-  const historyList = history ? [...history.shop, ...history.any] : [];
 
   const onCellKey = (e: React.KeyboardEvent<HTMLInputElement>, row: number, col: Col) => {
     const input = e.currentTarget;
-    if (col === 'rate' && historyList.length > 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault();
-      setHistIdx(i => Math.max(-1, Math.min(historyList.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))));
-      return;
-    }
+    // The last-rates box under the Rate cell is only for reference: ↑ / ↓ always move to the row above / below.
     if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {
       e.preventDefault();
-      if (col === 'rate' && histIdx >= 0 && historyList[histIdx]) setLine(row, { rate: historyList[histIdx].rate.toFixed(2) });
       setHistIdx(-1);
       moveFrom(row, col, 1);
     } else if (e.key === 'Tab' && e.shiftKey) {
@@ -1045,7 +1039,7 @@ export default function BillingTerminal() {
                                 </div>
                               ))}
                             </div>
-                            <div className="text-xs text-slate-600">↑ ↓ pick a past rate · Enter to use it · or type a new rate · Esc to close</div>
+                            <div className="text-xs text-slate-600">For reference · click a past rate to use it, or type the rate · ↑ ↓ go to the row above / below · Esc to close</div>
                           </div>
                         )}
                       </td>
