@@ -48,6 +48,10 @@ interface BillTab {
 }
 
 const STORAGE_KEY = 'fmcg_billing_terminal_tabs_v1';
+const ACTIVE_KEY = 'fmcg_billing_terminal_active_v1';
+const HELD_KEY = 'fmcg_billing_held_bills_v1';
+/** A bill that was put on hold: it stays here until it is recalled or discarded. */
+type HeldBill = BillTab & { heldAt: number };
 const tabKey = () => `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 const blankTab = (): BillTab => ({ key: tabKey(), kind: 'new', customerId: '', lines: [], billDisc: '', payMode: 'Cash', received: '', note: '', dirty: false });
 
@@ -168,6 +172,9 @@ export default function BillingTerminal() {
   const [tabs, setTabs] = useState<BillTab[]>(() => [blankTab()]);
   const [activeKey, setActiveKey] = useState<string>(() => tabs[0].key);
   const restored = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [held, setHeld] = useState<HeldBill[]>([]);
+  const [heldOpen, setHeldOpen] = useState(false);
   useEffect(() => {
     if (restored.current) return;
     restored.current = true;
@@ -177,18 +184,48 @@ export default function BillingTerminal() {
         const saved = JSON.parse(raw) as BillTab[];
         if (Array.isArray(saved) && saved.length > 0) {
           setTabs(saved);
-          setActiveKey(saved[0].key);
+          let a = saved[0].key;
+          let v: 'bill' | 'bills' = 'bill';
+          try {
+            const st = JSON.parse(localStorage.getItem(ACTIVE_KEY) || 'null');
+            if (st && saved.some(t => t.key === st.activeKey)) a = st.activeKey;
+            if (st && st.view === 'bills' && !searchParams?.get('invoice') && !searchParams?.get('orders')) v = 'bills';
+          } catch { /* ignore */ }
+          setActiveKey(a);
+          if (v === 'bills') setView('bills');
         }
       }
+      const rawHeld = localStorage.getItem(HELD_KEY);
+      if (rawHeld) {
+        const h = JSON.parse(rawHeld) as HeldBill[];
+        if (Array.isArray(h)) setHeld(h);
+      }
     } catch { /* storage not available */ }
+    setHydrated(true);
   }, []);
+  // Open bills are kept on this device, so leaving the terminal and coming back finds them as they were.
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tabs.filter(t => t.kind === 'new' && (t.lines.length > 0 || t.customerId)))); } catch { /* ignore */ }
-  }, [tabs]);
+    if (!hydrated) return;
+    try {
+      const keep = tabs.filter(t =>
+        t.kind === 'order' ? true
+        : t.kind === 'saved' ? (t.dirty && t.lines.length > 0)
+        : (t.lines.length > 0 || !!t.customerId));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(keep));
+    } catch { /* ignore */ }
+  }, [tabs, hydrated]);
+  useEffect(() => {
+    if (!hydrated) return;
+    try { localStorage.setItem(HELD_KEY, JSON.stringify(held)); } catch { /* ignore */ }
+  }, [held, hydrated]);
 
   // 'bills' = the list of all bills (old Invoices page); 'bill' = the open bill tab
   const [view, setView] = useState<'bill' | 'bills'>(() => (searchParams?.get('view') === 'bills' ? 'bills' : 'bill'));
   const [historyFor, setHistoryFor] = useState<Invoice | null>(null);
+  useEffect(() => {
+    if (!hydrated) return;
+    try { localStorage.setItem(ACTIVE_KEY, JSON.stringify({ activeKey, view })); } catch { /* ignore */ }
+  }, [activeKey, view, hydrated]);
   const tab = tabs.find(t => t.key === activeKey) || tabs[0];
   const patchTab = useCallback((patch: Partial<BillTab> | ((t: BillTab) => Partial<BillTab>)) => {
     setTabs(prev => prev.map(t => t.key === activeKey ? { ...t, ...(typeof patch === 'function' ? patch(t) : patch), dirty: true } : t));
@@ -625,6 +662,38 @@ export default function BillingTerminal() {
     setView('bill');
     setTimeout(() => custRef.current?.focus(), 0);
   };
+  const isBlankNew = (t: BillTab) => t.kind === 'new' && t.lines.length === 0 && !t.customerId;
+  /** Put the open bill on hold and start a fresh one. */
+  const holdBill = () => {
+    if (tab.kind === 'saved') { say('err', 'A saved bill cannot be held. Close it, or start a new bill.'); return; }
+    if (isBlankNew(tab)) { setHeldOpen(true); return; }
+    setHeld(prev => [{ ...tab, heldAt: Date.now() }, ...prev]);
+    setTabs(prev => prev.map(t => t.key === tab.key ? { ...blankTab(), key: t.key } : t));
+    setActive(null);
+    setView('bill');
+    say('ok', 'Bill held. Recall it from "Held bills" whenever you are ready.');
+    setTimeout(() => custRef.current?.focus(), 0);
+  };
+  /** Bring a held bill back exactly as it was. */
+  const recallBill = (h: HeldBill) => {
+    const { heldAt, ...bill } = h;
+    void heldAt;
+    setHeld(prev => prev.filter(x => x.key !== h.key));
+    if (isBlankNew(tab)) {
+      setTabs(prev => prev.map(t => t.key === tab.key ? { ...bill, key: t.key, dirty: true } : t));
+    } else {
+      const nt: BillTab = { ...bill, key: tabKey(), dirty: true };
+      setTabs(prev => [...prev, nt]);
+      setActiveKey(nt.key);
+    }
+    setActive(null);
+    setView('bill');
+    setHeldOpen(false);
+  };
+  const discardHeld = (h: HeldBill) => {
+    if (!window.confirm('Discard this held bill? It cannot be recovered.')) return;
+    setHeld(prev => prev.filter(x => x.key !== h.key));
+  };
   const closeTab = (key: string) => {
     const t = tabs.find(x => x.key === key);
     if (t && t.dirty && (t.lines.length > 0) && !window.confirm('Close this bill? Changes not saved will be lost.')) return;
@@ -663,7 +732,7 @@ export default function BillingTerminal() {
     else if (k === 'F6' && row >= 0) { handled(); focusCell(row, 'rate'); }
     else if (k === 'F7') { handled(); openNewItem(); }
     else if (k === 'F8') { handled(); billDiscRef.current?.focus(); billDiscRef.current?.select(); }
-    else if (k === 'F9') { handled(); newTab(); }
+    else if (k === 'F9') { handled(); holdBill(); }
     else if (k === 'F10') { handled(); receivedRef.current?.focus(); receivedRef.current?.select(); }
     else if (k === 'F11') { handled(); custRef.current?.focus(); }
     else if (k === 'F12') { handled(); noteRef.current?.focus(); }
@@ -694,7 +763,7 @@ export default function BillingTerminal() {
     { label: 'Add new item', key: 'F7', run: openNewItem },
     { label: 'Last rates', key: 'F6', run: () => { if (tab.lines.length) focusCell(active?.row ?? tab.lines.length - 1, 'rate'); } },
     { label: 'Bill discount', key: 'F8', run: () => billDiscRef.current?.focus() },
-    { label: 'Hold bill', key: 'F9', run: newTab },
+    { label: 'Hold bill', key: 'F9', run: holdBill },
     { label: 'Note on bill', key: 'F12', run: () => noteRef.current?.focus() }
   ];
 
@@ -755,6 +824,10 @@ export default function BillingTerminal() {
             </div>
           );
         })}
+        <button type="button" onClick={holdBill} className="min-h-10 px-3 font-semibold text-amber-200 shrink-0 whitespace-nowrap">Hold {!isPhone && <span className="font-normal text-slate-400">F9</span>}</button>
+        <button type="button" onClick={() => setHeldOpen(true)} className="min-h-10 px-3 font-semibold text-amber-200 shrink-0 whitespace-nowrap">
+          Held bills{held.length > 0 && <span className="ml-1.5 inline-block min-w-5 text-center rounded-full bg-amber-400 text-slate-900 text-[11px] font-bold px-1.5 py-0.5">{held.length}</span>}
+        </button>
         <button type="button" onClick={newTab} className="min-h-10 px-3.5 font-semibold text-indigo-200 shrink-0 whitespace-nowrap">+ New bill {!isPhone && <span className="font-normal text-slate-400">Ctrl+T</span>}</button>
         <div className="flex-1" />
         <div className={`relative pb-1.5 ${isPhone ? 'hidden' : ''}`}>
@@ -1280,6 +1353,41 @@ export default function BillingTerminal() {
               <button type="button" onClick={() => setNewItem(null)} className="min-h-11 px-4 rounded-lg border border-slate-300 bg-white font-semibold">Cancel <span className="font-normal">Esc</span></button>
               <button type="button" onClick={() => saveNewItem(false)} className="min-h-11 px-4 rounded-lg border border-indigo-300 bg-white text-indigo-800 font-semibold">Save item only</button>
               <button type="button" onClick={() => saveNewItem(true)} className="min-h-11 px-4 rounded-lg bg-indigo-700 text-white font-bold">Save &amp; add to bill <span className="font-medium text-indigo-200">Enter</span></button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {heldOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center" onClick={() => setHeldOpen(false)}>
+          <div role="dialog" aria-label="Held bills" onClick={e => e.stopPropagation()}
+            className="bg-white w-full sm:w-[560px] max-h-[80dvh] rounded-t-2xl sm:rounded-xl shadow-2xl flex flex-col">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
+              <div>
+                <div className="font-bold text-base">Held bills</div>
+                <div className="text-xs text-slate-500">Bills you put on hold. Recall one to continue exactly where you stopped.</div>
+              </div>
+              <button type="button" onClick={() => setHeldOpen(false)} aria-label="Close" className="min-h-10 w-10 text-xl text-slate-500">×</button>
+            </div>
+            <div className="overflow-y-auto p-3 flex flex-col gap-2">
+              {held.length === 0 && <div className="text-center text-slate-500 py-10">No held bills. Press Hold to park the bill you are working on.</div>}
+              {held.map(h => {
+                const shop = isWalkInRetailerId(h.customerId) ? 'Counter / Walk-in' : ((retailers as Retailer[]).find(r => r.id === h.customerId)?.shop_name || 'No customer yet');
+                const tt = billTotals(h.lines, num(h.billDisc));
+                return (
+                  <div key={h.key} className="border border-slate-300 rounded-lg p-3 flex items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold break-words">{shop}{h.kind === 'order' && <span className="ml-2 text-[11px] font-bold text-indigo-800 bg-indigo-100 rounded px-1.5 py-0.5">PACKED ORDER</span>}</div>
+                      <div className="text-xs text-slate-600">{tt.items} items · {tt.qty} pcs · held at {new Date(h.heldAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                      <div className="font-bold tabular-nums">{formatINR(tt.total)}</div>
+                    </div>
+                    <div className="flex flex-col gap-1.5 shrink-0">
+                      <button type="button" onClick={() => recallBill(h)} className="min-h-10 px-4 rounded-lg bg-indigo-700 text-white font-semibold">Recall</button>
+                      <button type="button" onClick={() => discardHeld(h)} className="min-h-9 px-4 rounded-lg border border-slate-300 text-slate-700 text-[13px]">Discard</button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
