@@ -6,10 +6,13 @@ import RoleSwitcher from './RoleSwitcher';
 import ErrorBoundary from './ErrorBoundary';
 import CloudGate from './CloudGate';
 import { installDropdownKeys } from '@/lib/dropdownKeys';
+import { installMobileDropdownFit } from '@/lib/mobileDropdownFit';
 
 export default function ClientWrapper({ children }: { children: React.ReactNode }) {
   // Arrow keys move through any search dropdown, app-wide
   useEffect(() => installDropdownKeys(), []);
+  // Phones: search dropdowns show 6 results, then scroll, and stay above the keyboard
+  useEffect(() => installMobileDropdownFit(), []);
 
   useEffect(() => {
     // Unregister any stale service workers and clear old caches

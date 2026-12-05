@@ -797,7 +797,7 @@ export default function SpotOrderModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-100 md:bg-slate-900/50 md:p-6 flex md:items-center md:justify-center">
-      <div className="w-full h-[100dvh] md:h-[90vh] md:max-w-6xl md:rounded-xl overflow-hidden bg-slate-100 md:bg-white md:shadow-2xl flex flex-col text-slate-900">
+      <div className="w-full h-full md:h-[90vh] md:max-w-6xl md:rounded-xl overflow-hidden bg-slate-100 md:bg-white md:shadow-2xl flex flex-col text-slate-900">
 
         {/* Top bar */}
         <div className="h-14 shrink-0 bg-white border-b border-slate-200 flex items-center gap-2 px-2 md:px-4">
@@ -1034,7 +1034,7 @@ export default function SpotOrderModal({
       {partyWindowOpen && (
         <div className="fixed inset-0 z-[60] bg-white md:bg-slate-900/40 flex md:items-start md:justify-center md:pt-20"
           onMouseDown={e => { if (e.target === e.currentTarget) setPartyWindowOpen(false); }}>
-          <div className="w-full h-[100dvh] md:h-auto md:max-h-[70vh] md:max-w-xl md:rounded-xl md:shadow-2xl bg-white flex flex-col overflow-hidden">
+          <div className="w-full h-full md:h-auto md:max-h-[70vh] md:max-w-xl md:rounded-xl md:shadow-2xl bg-white flex flex-col overflow-hidden">
             <div className="h-14 shrink-0 border-b border-slate-200 flex items-center gap-1 px-2">
               <button type="button" onClick={() => setPartyWindowOpen(false)} aria-label="Back" className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-slate-100 active:bg-slate-100 cursor-pointer">
                 <ArrowLeft className="w-5 h-5" />
@@ -1044,7 +1044,7 @@ export default function SpotOrderModal({
                 placeholder="Search party name, city or mobile" enterKeyHint="search" autoComplete="off"
                 className="flex-1 h-10 px-3 bg-slate-100 rounded-lg text-base md:text-sm outline-none" />
             </div>
-            <div className="flex-1 overflow-y-auto overscroll-contain">
+            <div data-m6 className="flex-1 overflow-y-auto overscroll-contain">
               {partyMatches.length === 0 ? (
                 <p className="p-6 text-center text-sm text-slate-500">No party found.</p>
               ) : partyMatches.map((r, i) => (
@@ -1068,7 +1068,7 @@ export default function SpotOrderModal({
 
       {/* ---------- Item window (phone) ---------- */}
       {itemWindowOpen && isPhone && (
-        <div className="fixed inset-0 z-[60] bg-white flex flex-col h-[100dvh]">
+        <div className="fixed inset-0 z-[60] bg-white flex flex-col">
           <div className="h-14 shrink-0 border-b border-slate-200 flex items-center gap-1 px-2">
             <button type="button" onClick={() => { setItemWindowOpen(false); setPickedProduct(null); }} aria-label="Back" className="w-10 h-10 flex items-center justify-center rounded-full active:bg-slate-100">
               <ArrowLeft className="w-5 h-5" />
@@ -1077,7 +1077,7 @@ export default function SpotOrderModal({
               placeholder="Search item name, brand or MRP" enterKeyHint="search" autoComplete="off"
               className="flex-1 h-10 px-3 bg-slate-100 rounded-lg text-base outline-none" />
           </div>
-          <div className="flex-1 overflow-y-auto overscroll-contain">
+          <div data-m6 className="flex-1 overflow-y-auto overscroll-contain">
             {itemMatches.length === 0 ? (
               <p className="p-6 text-center text-sm text-slate-500">No item found.</p>
             ) : itemMatches.map(p => {

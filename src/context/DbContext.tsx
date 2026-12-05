@@ -485,6 +485,7 @@ interface DbContextType {
   deleteCompany: (id: string, options?: { handleLinkedProducts?: 'unlink' | 'cascade' | 'error' }) => { success: boolean; message?: string; affectedProducts?: number };
   createRetailer: (data: Parameters<typeof db.createRetailer>[0]) => Retailer;
   updateRetailer: (id: string, updates: Partial<Retailer>) => Retailer | null;
+  bulkUpdateMasters: (changes: Parameters<typeof db.bulkUpdateMasters>[0]) => ReturnType<typeof db.bulkUpdateMasters>;
   createRetailerProfile: (data: Parameters<typeof db.createRetailerProfile>[0]) => { retailer: Retailer; profile: Profile };
   createSalespersonProfile: (data: Parameters<typeof db.createSalespersonProfile>[0]) => Profile;
   updateSalespersonProfile: (id: string, updates: Parameters<typeof db.updateSalespersonProfile>[1]) => Profile | null;
@@ -1843,6 +1844,13 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
+  // Bulk Update sheet: every edited cell saved in one go, screen refreshed once
+  const bulkUpdateMasters = (changes: Parameters<typeof db.bulkUpdateMasters>[0]) => {
+    const res = db.bulkUpdateMasters(changes);
+    refreshState();
+    return res;
+  };
+
   const updateRetailerCreditLimit = (id: string, limit: number) => {
     const rets = db.getRetailers();
     const ret = rets.find(r => r.id === id);
@@ -2392,6 +2400,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         deleteCompany,
         createRetailer,
         updateRetailer,
+        bulkUpdateMasters,
         createRetailerProfile,
         createSalespersonProfile,
         updateSalespersonProfile,

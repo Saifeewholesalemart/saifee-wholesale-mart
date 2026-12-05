@@ -2437,6 +2437,9 @@ export function settleOversoldBatches(batches: InventoryBatch[]): void {
 
 class FMCGDatabase {
   private memoryStore: Record<string, any> = {};
+  /** Bulk changes: while > 0, saves only update memory; each changed store is written once at the end */
+  private batchDepth = 0;
+  private batchDirty = new Set<string>();
 
   constructor() {
     // Constructor initializes cleanly. Real user products, inventory, and purchases are preserved in localStorage.
@@ -2730,6 +2733,7 @@ class FMCGDatabase {
     const vKey = `${key}_v4`;
     this.memoryStore[vKey] = Array.isArray(data) ? [...data] : data;
     if (typeof window === 'undefined') return;
+    if (this.batchDepth > 0) { this.batchDirty.add(key); return; }
 
     // 1. High-capacity IndexedDB persistence (Gigabyte capacity, safe for 6,200+ products, ledgers, batches)
     setIdbItem(vKey, data).catch(err => {
@@ -5244,6 +5248,89 @@ class FMCGDatabase {
     retailers.unshift(newRetailer);
     this.saveRetailers(retailers, activeBiz);
     return newRetailer;
+  }
+
+  /**
+   * Runs many changes as one: stores are written (device + cloud queue) once at the end
+   * instead of after every single change. Used by Bulk Update.
+   */
+  runBatch<T>(fn: () => T): T {
+    this.batchDepth++;
+    try {
+      return fn();
+    } finally {
+      this.batchDepth--;
+      if (this.batchDepth === 0 && this.batchDirty.size > 0) {
+        const keys = Array.from(this.batchDirty);
+        this.batchDirty.clear();
+        keys.forEach(key => {
+          const data = this.memoryStore[`${key}_v4`];
+          if (Array.isArray(data)) this.saveStore(key, data);
+        });
+      }
+    }
+  }
+
+  /** Bulk Update sheet: apply all edited cells of items, parties, categories, brands and stock. */
+  bulkUpdateMasters(changes: {
+    products?: { id: string; updates: Partial<Product>; categoryId?: string | null }[];
+    retailers?: { id: string; updates: Partial<Retailer> }[];
+    categories?: { id: string; updates: { name?: string; description?: string; active?: boolean } }[];
+    brandRenames?: { from: string; to: string }[];
+    stock?: { productId: string; godownId: string; newQty: number }[];
+  }): { saved: number; errors: string[] } {
+    const errors: string[] = [];
+    let saved = 0;
+    const msg = (e: any) => (e && e.message) || String(e);
+    this.runBatch(() => {
+      for (const c of changes.categories || []) {
+        try { if (this.updateCategory(c.id, c.updates)) saved++; else errors.push(`Category not found (${c.id})`); }
+        catch (e) { errors.push(`Category "${c.updates.name || c.id}": ${msg(e)}`); }
+      }
+      const categoryName = new Map(this.getCategories().map(c => [c.id, c.name]));
+      for (const p of changes.products || []) {
+        try {
+          const updates = { ...p.updates };
+          if (p.categoryId !== undefined) updates.category = p.categoryId ? (categoryName.get(p.categoryId) || '') : '';
+          const res = this.updateProduct(p.id, updates);
+          if (!res) { errors.push(`Item not found (${p.id})`); continue; }
+          if (p.categoryId !== undefined) this.setProductCategories(p.id, p.categoryId ? [p.categoryId] : []);
+          saved++;
+        } catch (e) { errors.push(`Item "${p.updates.name || p.id}": ${msg(e)}`); }
+      }
+      for (const b of changes.brandRenames || []) {
+        const to = b.to.trim();
+        if (!to) { errors.push(`Brand "${b.from}": the new name is empty`); continue; }
+        const items = this.getProducts().filter(p => (p.brand || '') === b.from);
+        for (const p of items) {
+          try { this.updateProduct(p.id, { brand: to }); } catch (e) { errors.push(`Brand on "${p.name}": ${msg(e)}`); }
+        }
+        saved++;
+      }
+      let partiesChanged = false;
+      for (const r of changes.retailers || []) {
+        try { if (this.updateRetailer(r.id, r.updates)) { saved++; partiesChanged = true; } else errors.push(`Party not found (${r.id})`); }
+        catch (e) { errors.push(`Party "${r.updates.shop_name || r.id}": ${msg(e)}`); }
+      }
+      if (partiesChanged) {
+        try { this.syncPartySuppliers(); } catch (e) { errors.push(`Party suppliers: ${msg(e)}`); }
+      }
+      for (const st of changes.stock || []) {
+        try {
+          const inv = this.getInventory().find(i => i.product_id === st.productId && (i.godown_id === st.godownId || !i.godown_id));
+          const current = Number(inv?.physical_qty) || 0;
+          const diff = Math.round(st.newQty) - current;
+          if (diff === 0) continue;
+          this.adjustStock(st.productId, Math.abs(diff), diff > 0 ? 'IN' : 'OUT', 'Bulk stock update',
+            `Stock set from ${current} to ${Math.round(st.newQty)} in Bulk Update`, undefined, undefined, undefined, undefined, st.godownId);
+          saved++;
+        } catch (e) {
+          const name = this.getProducts().find(p => p.id === st.productId)?.name || st.productId;
+          errors.push(`Stock of "${name}": ${msg(e)}`);
+        }
+      }
+    });
+    return { saved, errors };
   }
 
   updateRetailer(id: string, updates: Partial<Retailer>): Retailer | null {

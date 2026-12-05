@@ -17,6 +17,9 @@ export const viewport: Viewport = {
   themeColor: "#4f46e5",
   width: "device-width",
   initialScale: 1,
+  // Phones: when the keyboard opens the page gets shorter (instead of the keyboard covering
+  // the bottom), so full-screen windows and bottom buttons stay above the keyboard.
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

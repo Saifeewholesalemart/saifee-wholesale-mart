@@ -8,7 +8,7 @@ import { usePathname } from 'next/navigation';
 import { 
   LayoutDashboard, Combine, PackageCheck, Package, 
   FileSpreadsheet, FileText, Users, DollarSign, RotateCcw, 
-  TrendingUp, Settings, LogOut, Menu, X, ArrowLeft, Cpu, ClipboardList, Tags, Boxes, Warehouse, ArrowLeftRight, Zap, UserCog, Store, Database, MapPin, BadgeCheck
+  TrendingUp, Settings, LogOut, Menu, X, ArrowLeft, Cpu, ClipboardList, Tags, Boxes, Warehouse, ArrowLeftRight, Zap, UserCog, Store, Database, MapPin, BadgeCheck, Table
 } from 'lucide-react';
 import { CompanySwitcher } from '@/components/CompanySwitcher';
 import { CompanySwitchingOverlay } from '@/components/CompanySwitchingOverlay';
@@ -27,6 +27,7 @@ const MENU_ITEMS: MenuItem[] = [
   { name: 'Import from Vyapar', path: '/admin/products/import-vyapar', icon: FileSpreadsheet },
   { name: 'Godowns / Warehouses', path: '/admin/godowns', icon: Warehouse },
   { name: 'Categories', path: '/admin/categories', icon: Tags },
+  { name: 'Bulk Update', path: '/admin/bulk-update', icon: Table },
   { name: 'Orders', path: '/admin/orders', icon: ClipboardList },
   { name: 'Purchases', path: '/admin/purchases', icon: PackageCheck },
   { name: 'AI Purchase Import', path: '/admin/purchase/import', icon: Cpu },
