@@ -638,6 +638,8 @@ interface DbContextType {
     orderIds: string[],
     data: Parameters<typeof db.flowBillShopFromTerminal>[1]
   ) => { invoice: Invoice; challan?: DeliveryChallan; shortfall: string };
+  /** Clear backorder pieces that were billed on another bill */
+  flowClearBackorder: (matches: import('@/lib/db').FlowBackorderMatch[], invoiceNumber: string) => number;
   /** Admin: edit the unbilled part of an order */
   flowEditOrder: (orderId: string, lines: { itemId?: string; productId: string; qty: number; rate: number }[]) => { changes: string[] };
   /** Admin: revise a bill that is already made */
@@ -2556,6 +2558,10 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         flowBillShopFromTerminal: (orderIds, data) => {
           const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;
           try { return db.flowBillShopFromTerminal(orderIds, data, user); } finally { refreshState(); }
+        },
+        flowClearBackorder: (matches, invoiceNumber) => {
+          const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;
+          try { return db.flowClearBackorder(matches, invoiceNumber, user); } finally { refreshState(); }
         },
         flowEditOrder: (orderId, lines) => {
           const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;

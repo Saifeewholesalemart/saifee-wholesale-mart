@@ -15,7 +15,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation';
 import { useDb } from '@/context/DbContext';
 import type { Invoice, InvoiceItem, Product, Retailer, Order } from '@/lib/db';
-import { isWalkInRetailerId, flowItemRate, flowRemainingQty } from '@/lib/db';
+import { isWalkInRetailerId, flowItemRate, flowRemainingQty, flowBackorderMatches } from '@/lib/db';
+import type { FlowBackorderMatch } from '@/lib/db';
 import { hasWords } from '@/lib/searchWords';
 import { recentBillingRates, formatINR } from '@/components/flow/flowUi';
 import InvoicePreviewModal from '@/components/orders/InvoicePreviewModal';
@@ -161,7 +162,7 @@ export default function BillingTerminal() {
   const {
     products, retailers, invoices, batches, activeCompanyId, currentUser, orders,
     postSalesInvoiceAtomic, updateInvoice, payInvoice, createFullProduct, activeCompany,
-    flowBillShopFromTerminal, updateRetailer
+    flowBillShopFromTerminal, flowClearBackorder, updateRetailer
   } = useDb() as any;
   const searchParams = useSearchParams();
   const isPhone = useIsPhone();
@@ -175,6 +176,8 @@ export default function BillingTerminal() {
   const [hydrated, setHydrated] = useState(false);
   const [held, setHeld] = useState<HeldBill[]>([]);
   const [heldOpen, setHeldOpen] = useState(false);
+  /** backorder pieces that match the bill being saved: waits for the biller's answer */
+  const [boAsk, setBoAsk] = useState<{ matches: FlowBackorderMatch[]; print: boolean } | null>(null);
   useEffect(() => {
     if (restored.current) return;
     restored.current = true;
@@ -519,10 +522,35 @@ export default function BillingTerminal() {
     return '';
   };
 
+  /** Save button: if goods on this bill are also in the shop's backorder, ask first. */
   const saveBill = (print: boolean) => {
     const err = validate();
     if (err) return say('err', err);
+    if (tab.kind === 'new' || tab.kind === 'order') {
+      const extra = buildLines().filter(l => tab.kind === 'new' || !l.orderItemId);
+      const matches = flowBackorderMatches(
+        orders as Order[],
+        tab.customerId,
+        extra.map(l => ({ productId: l.productId, qty: num(l.qty) })),
+        tab.kind === 'order' ? (tab.orderIds || []) : []
+      );
+      if (matches.length > 0) { setBoAsk({ matches, print }); return; }
+    }
+    performSave(print, []);
+  };
+
+  const performSave = (print: boolean, clearMatches: FlowBackorderMatch[]) => {
+    const err = validate();
+    if (err) return say('err', err);
     const used = buildLines();
+    /** after the bill is saved: clear the backorder pieces the biller agreed to clear */
+    const clearBackorder = (invNo: string): string => {
+      if (clearMatches.length === 0) return '';
+      try {
+        const n = flowClearBackorder(clearMatches, invNo);
+        return n > 0 ? ` · ${n} pcs cleared from backorder` : '';
+      } catch { return ''; }
+    };
     const shares = splitBillDiscount(used, totals.billDiscount);
     const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;
     try {
@@ -553,7 +581,8 @@ export default function BillingTerminal() {
           lines: linesFromInvoice(inv, productById), billDisc: '', received: '', dirty: false
         } : t));
         setActive(null);
-        say('ok', `Bill ${inv.invoice_number} saved · ${formatINR(inv.grand_total)}${change > 0 ? ` · return ₹${change}` : ''}${res.shortfall ? ` · ${res.shortfall}` : ''}`);
+        const boNote = clearBackorder(inv.invoice_number);
+        say('ok', `Bill ${inv.invoice_number} saved · ${formatINR(inv.grand_total)}${change > 0 ? ` · return ₹${change}` : ''}${res.shortfall ? ` · ${res.shortfall}` : ''}${boNote}`);
         if (print) setPreviewInvoice(inv);
       } else if (tab.kind === 'new') {
         const res = postSalesInvoiceAtomic({
@@ -586,7 +615,8 @@ export default function BillingTerminal() {
         const inv: Invoice = res.invoice;
         setTabs(prev => prev.map(t => t.key === tab.key ? { ...blankTab(), key: t.key } : t));
         setActive(null);
-        say('ok', `Bill ${inv.invoice_number} saved · ${formatINR(inv.grand_total)}${change > 0 ? ` · return ₹${change}` : ''}`);
+        const boNote = clearBackorder(inv.invoice_number);
+        say('ok', `Bill ${inv.invoice_number} saved · ${formatINR(inv.grand_total)}${change > 0 ? ` · return ₹${change}` : ''}${boNote}`);
         if (print) setPreviewInvoice(inv);
         setTimeout(() => custRef.current?.focus(), 0);
       } else if (savedInvoice) {
@@ -1353,6 +1383,38 @@ export default function BillingTerminal() {
               <button type="button" onClick={() => setNewItem(null)} className="min-h-11 px-4 rounded-lg border border-slate-300 bg-white font-semibold">Cancel <span className="font-normal">Esc</span></button>
               <button type="button" onClick={() => saveNewItem(false)} className="min-h-11 px-4 rounded-lg border border-indigo-300 bg-white text-indigo-800 font-semibold">Save item only</button>
               <button type="button" onClick={() => saveNewItem(true)} className="min-h-11 px-4 rounded-lg bg-indigo-700 text-white font-bold">Save &amp; add to bill <span className="font-medium text-indigo-200">Enter</span></button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {boAsk && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center" onClick={() => setBoAsk(null)}>
+          <div role="dialog" aria-label="Clear backorder" onClick={e => e.stopPropagation()}
+            className="bg-white w-full sm:w-[520px] max-h-[80dvh] rounded-t-2xl sm:rounded-xl shadow-2xl flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-200">
+              <div className="font-bold text-base">Clear these items from backorder?</div>
+              <div className="text-xs text-slate-500">This shop has these items pending in backorder, and they are on this bill. Clearing marks them as delivered, so they will not be packed again.</div>
+            </div>
+            <div className="overflow-y-auto p-3 flex flex-col gap-1.5">
+              {boAsk.matches.map(m => {
+                const name = (products as Product[]).find(p => p.id === m.productId)?.name || m.productName || 'Item';
+                return (
+                  <div key={m.orderId + m.itemId} className="border border-slate-300 rounded-lg px-3 py-2 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold break-words">{name}</div>
+                      <div className="text-xs text-slate-600">Order {m.orderNumber}</div>
+                    </div>
+                    <div className="font-bold tabular-nums shrink-0">{m.take} pcs</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="p-3 border-t border-slate-200 flex flex-col sm:flex-row gap-2 sm:justify-end">
+              <button type="button" onClick={() => { const a = boAsk; setBoAsk(null); performSave(a.print, []); }}
+                className="min-h-11 px-4 rounded-lg border border-slate-300 text-slate-800 font-semibold">No, keep backorder</button>
+              <button type="button" autoFocus onClick={() => { const a = boAsk; setBoAsk(null); performSave(a.print, a.matches); }}
+                className="min-h-11 px-4 rounded-lg bg-indigo-700 text-white font-bold">Yes, clear from backorder</button>
             </div>
           </div>
         </div>

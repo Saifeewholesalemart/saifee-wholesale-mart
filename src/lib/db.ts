@@ -496,6 +496,8 @@ export interface OrderItem {
   batch_allocations?: BatchAllocation[];
   /** Simple flow: quantity the packer packed in the current session (not billed yet) */
   flow_packed_qty?: number;
+  /** Backorder pieces that were billed on a separate counter bill (kept as a note) */
+  flow_billed_separately?: string[];
 }
 
 export type OrderChannel =
@@ -3741,6 +3743,53 @@ class FMCGDatabase {
       user_name: user?.name || 'Admin'
     });
     return { invoice: inv, changes };
+  }
+
+  /**
+   * Clear backorder pieces because the same goods were billed on another bill.
+   * The pieces are counted as billed on the order line (so the order shows it is delivered)
+   * and a note says which bill did it.
+   */
+  flowClearBackorder(matches: FlowBackorderMatch[], invoiceNumber: string, user?: { id: string; name: string }): number {
+    if (!matches || matches.length === 0) return 0;
+    const activeBiz = this.getActiveBusinessCompanyId();
+    const orders = this.getOrders(activeBiz);
+    const now = new Date().toISOString();
+    let cleared = 0;
+    const touched = new Set<string>();
+    matches.forEach(m => {
+      const o = orders.find(x => x.id === m.orderId);
+      const it = o?.items?.find(x => x.id === m.itemId);
+      if (!o || !it) return;
+      const take = Math.min(m.take, flowShortQty(o, it));
+      if (take <= 0) return;
+      const billed = Number(it.fulfilled_qty ?? it.dispatched_qty ?? 0) || 0;
+      it.fulfilled_qty = billed + take;
+      if (it.dispatched_qty !== undefined) it.dispatched_qty = (Number(it.dispatched_qty) || 0) + take;
+      it.remaining_qty = flowRemainingQty(it);
+      it.pending_qty = it.remaining_qty;
+      it.flow_billed_separately = [...(it.flow_billed_separately || []), `${take} pcs billed on ${invoiceNumber}`];
+      cleared += take;
+      touched.add(o.id);
+    });
+    touched.forEach(id => {
+      const o = orders.find(x => x.id === id)!;
+      const pending = (o.items || []).reduce((s, it) => s + flowRemainingQty(it), 0);
+      o.status = pending > 0 ? 'Partially Fulfilled' : 'Completed';
+      o.updated_at = now;
+    });
+    if (cleared > 0) {
+      this.saveOrders(orders, activeBiz);
+      this.addItemActivityLog({
+        product_id: matches[0].productId,
+        action: 'Backorder Cleared',
+        details: `${cleared} pcs cleared from backorder because they were billed on ${invoiceNumber}`,
+        reference_id: matches[0].orderId,
+        user_id: user?.id || this.currentUserId,
+        user_name: user?.name || 'Admin'
+      });
+    }
+    return cleared;
   }
 
   /**
@@ -16592,6 +16641,57 @@ export function computeFreeStockByProduct(batches: InventoryBatch[], orders: Ord
   });
   Object.keys(free).forEach(k => { if (free[k] < 0) free[k] = 0; });
   return free;
+}
+
+/** One backorder line of a shop that is being billed on another bill. */
+export interface FlowBackorderMatch {
+  orderId: string;
+  orderNumber: string;
+  itemId: string;
+  productId: string;
+  productName: string;
+  /** pieces that can be cleared from this order line */
+  take: number;
+}
+
+/**
+ * Backorder lines of one shop that match what is being billed now.
+ * Oldest order first. Only the short (not yet billed, not packed) pieces are used,
+ * and never more than the quantity on the bill.
+ */
+export function flowBackorderMatches(
+  orders: Order[],
+  retailerId: string,
+  wanted: { productId: string; qty: number }[],
+  excludeOrderIds: string[] = []
+): FlowBackorderMatch[] {
+  if (!retailerId) return [];
+  const left = new Map<string, number>();
+  wanted.forEach(w => {
+    const q = Math.floor(Number(w.qty) || 0);
+    if (w.productId && q > 0) left.set(w.productId, (left.get(w.productId) || 0) + q);
+  });
+  if (left.size === 0) return [];
+  const out: FlowBackorderMatch[] = [];
+  const mine = (orders || [])
+    .filter(o => o.retailer_id === retailerId && o.status !== 'Cancelled' && !excludeOrderIds.includes(o.id))
+    .sort((a, b) => String((a as any).created_at || (a as any).date || '').localeCompare(String((b as any).created_at || (b as any).date || '')));
+  mine.forEach(o => {
+    const items = o.items || [];
+    const anyBilled = items.some(it => (Number(it.fulfilled_qty ?? it.dispatched_qty ?? 0) || 0) > 0);
+    // a backorder = the order was tried for packing or partly billed already
+    if (!o.flow_pack_attempted_at && !anyBilled) return;
+    items.forEach(it => {
+      const need = left.get(it.product_id) || 0;
+      if (need <= 0) return;
+      const short = flowShortQty(o, it);
+      if (short <= 0) return;
+      const take = Math.min(need, short);
+      left.set(it.product_id, need - take);
+      out.push({ orderId: o.id, orderNumber: o.order_number, itemId: it.id, productId: it.product_id, productName: (it as any).product_name || (it as any).name || '', take });
+    });
+  });
+  return out;
 }
 
 export function flowOrderStage(order: Order, freeStock: Record<string, number>): FlowStage {
