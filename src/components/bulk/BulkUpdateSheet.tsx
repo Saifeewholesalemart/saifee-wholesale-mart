@@ -70,6 +70,11 @@ export default function BulkUpdateSheet() {
   } = useDb() as any;
 
   const [tab, setTab] = useState<Tab>('items');
+  // Frozen columns stay on the left while scrolling sideways (like Excel's Freeze Panes)
+  const DEFAULT_FREEZE: Record<Tab, number> = { items: 1, parties: 2, categories: 1, brands: 1, stock: 1 };
+  const [freeze, setFreeze] = useState<number>(1);
+  // Full screen: the sheet covers the whole window (menu hidden)
+  const [full, setFull] = useState(false);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [edits, setEdits] = useState<Edits>({});
@@ -236,7 +241,35 @@ export default function BulkUpdateSheet() {
   // ------------------------------------------------------------------ edit state helpers
   const valueOf = useCallback((row: SheetRow, key: string) => edits[row.id]?.[key] ?? row.values[key] ?? '', [edits]);
   const isLocked = (row: SheetRow, col: Col) => col.type === 'readonly' || !!col.lockedFor?.(row);
-  const errorOf = (row: SheetRow, col: Col) => (col.validate ? col.validate(valueOf(row, col.key), row) : null);
+  const errorOf = (row: SheetRow, col: Col) => {
+    const v = valueOf(row, col.key);
+    if (col.options && !(col.key === 'category' && v === '__many__') && !col.options.some(o => o.value === v)) {
+      const names = col.options.map(o => o.value === '' ? 'blank (none)' : o.label);
+      return `Type one of: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ' …' : ''}`;
+    }
+    return col.validate ? col.validate(v, row) : null;
+  };
+  /** Text typed in a list column (GST, category, unit, Yes/No) → the stored value */
+  const resolveTyped = (col: Col, text: string) => {
+    if (!col.options) return text;
+    const t = text.trim().toLowerCase().replace(/\s*%$/, '');
+    if (col.type === 'bool') {
+      if (['y', 'yes', '1', 'true', 'active', 'on'].includes(t)) return 'Yes';
+      if (['n', 'no', '0', 'false', 'inactive', 'off'].includes(t)) return 'No';
+      return text.trim();
+    }
+    if (t === '' && col.options.some(o => o.value === '')) return '';
+    const norm = (x: string) => x.trim().toLowerCase().replace(/\s*%$/, '');
+    const hit = col.options.find(o => norm(o.value) === t || norm(o.label) === t)
+      || (Number.isFinite(Number(t)) ? col.options.find(o => Number(o.value) === Number(t)) : undefined);
+    return hit ? hit.value : text.trim();
+  };
+  /** What the cell editor starts with: names for lists, plain numbers for GST */
+  const editTextOf = (row: SheetRow, col: Col) => {
+    const v = valueOf(row, col.key);
+    if (!col.options || col.type === 'bool' || col.key === 'gst_percent') return v;
+    return col.options.find(o => o.value === v && o.value !== '')?.label ?? (v === '' ? '' : v);
+  };
 
   const setCell = useCallback((rowId: string, key: string, value: string) => {
     setEdits(prev => {
@@ -273,7 +306,7 @@ export default function BulkUpdateSheet() {
   const switchTab = (t: Tab) => {
     if (t === tab) return;
     if (changedCount > 0 && !window.confirm(`${changedCount} change(s) are not saved. Switch and lose them?`)) return;
-    setTab(t); setEdits({}); setSelected(new Set()); setActive({ r: 0, c: 0 }); setEditing(null); setQuery(''); setNotice(null); setFillCol(''); setFillValue('');
+    setTab(t); setFreeze(DEFAULT_FREEZE[t]); setEdits({}); setSelected(new Set()); setActive({ r: 0, c: 0 }); setEditing(null); setQuery(''); setNotice(null); setFillCol(''); setFillValue('');
     gridRef.current?.scrollTo({ top: 0 });
   };
 
@@ -290,6 +323,8 @@ export default function BulkUpdateSheet() {
   const last = Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + 5);
   const totalW = NUM_W + CHECK_W + cols.reduce((s, c) => s + c.width, 0);
   const colLeft = useMemo(() => { const out: number[] = []; let x = NUM_W + CHECK_W; cols.forEach(c => { out.push(x); x += c.width; }); return out; }, [cols]);
+  const frozenN = Math.min(freeze, cols.length - 1);
+  const frozenRight = NUM_W + CHECK_W + cols.slice(0, frozenN).reduce((s, c) => s + c.width, 0);
 
   const scrollToCell = (r: number, c: number) => {
     const el = gridRef.current;
@@ -297,8 +332,9 @@ export default function BulkUpdateSheet() {
     const top = r * ROW_H, bottom = top + ROW_H, headH = ROW_H;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (bottom > el.scrollTop + el.clientHeight - headH) el.scrollTop = bottom - el.clientHeight + headH;
+    if (c < frozenN) return; // frozen columns are always in view
     const left = colLeft[c], right = left + cols[c].width;
-    if (left < el.scrollLeft + NUM_W + CHECK_W) el.scrollLeft = Math.max(0, left - NUM_W - CHECK_W);
+    if (left < el.scrollLeft + frozenRight) el.scrollLeft = Math.max(0, left - frozenRight);
     else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
   };
 
@@ -316,12 +352,12 @@ export default function BulkUpdateSheet() {
     const row = rows[active.r];
     const col = cols[active.c];
     if (!row || !col || isLocked(row, col)) return;
-    setEditing(initial !== undefined ? initial : valueOf(row, col.key));
+    setEditing(initial !== undefined ? initial : editTextOf(row, col));
   };
   const commit = (dr = 0, dc = 0) => {
     const row = rows[active.r];
     const col = cols[active.c];
-    if (editing !== null && row && col) setCell(row.id, col.key, editing.trim() === '' && col.type !== 'text' ? '' : editing);
+    if (editing !== null && row && col) setCell(row.id, col.key, col.options ? resolveTyped(col, editing) : editing.trim() === '' && col.type !== 'text' ? '' : editing);
     setEditing(null);
     if (dr || dc) move(dr, dc);
     requestAnimationFrame(() => gridRef.current?.focus());
@@ -352,8 +388,7 @@ export default function BulkUpdateSheet() {
     }
     else if (e.key === ' ' && row) { e.preventDefault(); toggleRow(row.id); }
     else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && row && col && !isLocked(row, col)) {
-      if (col.type === 'select' || col.type === 'bool') { e.preventDefault(); startEdit(); }
-      else { e.preventDefault(); startEdit(e.key); }
+      e.preventDefault(); startEdit(e.key);
     }
   };
 
@@ -448,20 +483,13 @@ export default function BulkUpdateSheet() {
 
   const editor = (row: SheetRow, col: Col) => {
     const common = 'absolute inset-0 w-full h-full px-2 text-sm outline-none border-2 border-indigo-600 bg-white';
-    if ((col.type === 'select' || col.type === 'bool') && col.options) {
-      return (
-        <select ref={el => { inputRef.current = el; }} value={editing ?? ''} className={common}
-          onChange={e => { setCell(row.id, col.key, e.target.value); setEditing(null); requestAnimationFrame(() => gridRef.current?.focus()); }}
-          onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Tab') { e.preventDefault(); commit(0, e.shiftKey ? -1 : 1); } }}
-          onBlur={() => setEditing(null)}>
-          {col.key === 'category' && editing === '__many__' && <option value="__many__">{row.meta?.catLabel}</option>}
-          {col.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-      );
-    }
     return (
       <input ref={el => { inputRef.current = el; }} value={editing ?? ''} onChange={e => setEditing(e.target.value)}
-        inputMode={col.type === 'number' ? 'decimal' : col.type === 'int' ? 'numeric' : undefined}
+        inputMode={col.type === 'number' || col.key === 'gst_percent' ? 'decimal' : col.type === 'int' ? 'numeric' : undefined}
+        list={col.options && col.type === 'select' && col.key !== 'gst_percent' ? `bulk-list-${col.key}` : undefined}
+        autoComplete="off"
+        autoFocus
+        onFocus={e => { const n = e.currentTarget.value.length; e.currentTarget.setSelectionRange(n, n); }}
         className={`${common} ${col.align === 'right' ? 'text-right' : ''}`}
         onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); commit(e.shiftKey ? -1 : 1, 0); }
@@ -474,14 +502,26 @@ export default function BulkUpdateSheet() {
   };
 
   return (
-    <div className="flex flex-col gap-3 h-[calc(100dvh-7rem)] min-h-[480px]">
+    <div className={full ? "fixed inset-0 z-[60] bg-slate-50 p-3 flex flex-col gap-2" : "flex flex-col gap-3 h-[calc(100dvh-7rem)] min-h-[480px]"}>
+      {/* Typing hints for list columns (category names, units) */}
+      {cols.filter(c => c.options && c.type === 'select' && c.key !== 'gst_percent').map(c => (
+        <datalist key={c.key} id={`bulk-list-${c.key}`}>
+          {c.options!.filter(o => o.value !== '').map(o => <option key={o.value} value={o.label} />)}
+        </datalist>
+      ))}
+
       {/* Title + tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Bulk Update</h1>
-          <p className="text-sm text-slate-600">Edit many records like an Excel sheet. Changes are saved only when you press Save changes.</p>
+          <h1 className={full ? 'text-lg font-bold text-slate-900' : 'text-2xl font-bold text-slate-900'}>Bulk Update</h1>
+          <p className={full ? 'hidden' : 'text-sm text-slate-600'}>Edit many records like an Excel sheet. Changes are saved only when you press Save changes.</p>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setFull(f => !f)}
+            className="h-10 px-4 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700"
+            title={full ? 'Show the menu again' : 'Hide the menu and use the whole screen'}>
+            {full ? 'Exit full screen' : 'Full screen'}
+          </button>
           <button type="button" onClick={undoAll} disabled={changedCount === 0}
             className="h-10 px-4 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-700 disabled:opacity-40">
             Undo all
@@ -506,6 +546,13 @@ export default function BulkUpdateSheet() {
         <input type="search" value={query} onChange={e => { setQuery(e.target.value); setActive({ r: 0, c: active.c }); gridRef.current?.scrollTo({ top: 0 }); }}
           placeholder={`Search ${TABS.find(t => t.key === tab)!.label.toLowerCase()}...`}
           className="h-10 flex-1 min-w-[220px] px-3 rounded-lg border border-slate-300 bg-white text-sm outline-none focus:border-indigo-600" />
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <span className="font-semibold">Freeze</span>
+          <select value={freeze} onChange={e => setFreeze(Number(e.target.value))} className="h-10 px-2 rounded-lg border border-slate-300 bg-white text-sm">
+            <option value={0}>No columns</option>
+            {cols.slice(0, Math.min(5, cols.length - 1)).map((c, i) => <option key={c.key} value={i + 1}>Up to “{c.label}”</option>)}
+          </select>
+        </label>
         <span className="text-sm text-slate-600">{rows.length.toLocaleString('en-IN')} of {sheet.rows.length.toLocaleString('en-IN')} rows</span>
       </div>
 
@@ -571,8 +618,8 @@ export default function BulkUpdateSheet() {
               <input type="checkbox" aria-label="Tick all rows shown" checked={allShownSelected} onChange={toggleAllShown} className="w-4 h-4" />
             </div>
             {cols.map((c, ci) => (
-              <div key={c.key} className={`flex items-center px-2 border-r border-slate-300 ${c.align === 'right' ? 'justify-end' : ''} ${ci === active.c ? 'bg-indigo-100 text-indigo-900' : ''}`}
-                style={{ width: c.width }} title={c.label}>
+              <div key={c.key} className={`flex items-center px-2 border-r border-slate-300 ${c.align === 'right' ? 'justify-end' : ''} ${ci === active.c ? 'bg-indigo-100 text-indigo-900' : ci < frozenN ? 'bg-slate-200' : ''} ${ci < frozenN ? 'sticky z-30' : ''} ${ci === frozenN - 1 ? 'border-r-2 border-r-slate-400' : ''}`}
+                style={{ width: c.width, ...(ci < frozenN ? { left: colLeft[ci] } : {}) }} title={c.label}>
                 <span className="truncate">{c.label}</span>
               </div>
             ))}
@@ -598,12 +645,13 @@ export default function BulkUpdateSheet() {
                   return (
                     <div key={col.key} role="gridcell"
                       onMouseDown={() => { if (editing !== null && !isActive) commit(); setActive({ r, c }); }}
-                      onDoubleClick={() => { setActive({ r, c }); if (!locked) setEditing(valueOf(row, col.key)); }}
+                      onDoubleClick={() => { setActive({ r, c }); if (!locked) setEditing(editTextOf(row, col)); }}
                       className={`relative flex items-center px-2 border-r border-slate-200 overflow-hidden
                         ${col.align === 'right' ? 'justify-end text-right' : ''}
-                        ${err ? 'bg-red-100 text-red-900' : changed ? 'bg-amber-100' : locked ? 'bg-slate-50 text-slate-500' : ''}
-                        ${isActive ? 'outline outline-2 -outline-offset-2 outline-indigo-600 z-[5]' : ''}`}
-                      style={{ width: col.width }} title={err || displayOf(row, col)}>
+                        ${err ? 'bg-red-100 text-red-900' : changed ? 'bg-amber-100' : locked ? 'bg-slate-50 text-slate-500' : c < frozenN ? (isSel ? 'bg-indigo-50' : 'bg-white') : ''}
+                        ${c < frozenN ? 'sticky z-[6] font-medium' : ''} ${c === frozenN - 1 ? 'border-r-2 border-r-slate-400 shadow-[4px_0_6px_-4px_rgba(15,23,42,0.25)]' : ''}
+                        ${isActive ? `outline outline-2 -outline-offset-2 outline-indigo-600 ${c < frozenN ? 'z-[7]' : 'z-[5]'}` : ''}`}
+                      style={{ width: col.width, ...(c < frozenN ? { left: colLeft[c] } : {}) }} title={err || displayOf(row, col)}>
                       {isActive && editing !== null ? editor(row, col) : <span className="truncate">{displayOf(row, col)}</span>}
                     </div>
                   );
