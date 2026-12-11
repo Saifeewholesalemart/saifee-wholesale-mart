@@ -2509,6 +2509,38 @@ class FMCGDatabase {
   }
 
   /**
+   * ONE-TIME WIPE: removes every item, variant, stock batch and all bills, orders, purchases,
+   * payments and returns of the active business. Parties (retailers), suppliers, godowns,
+   * categories, users and company settings are kept. Audit/ledger history is append-only
+   * and is not touched.
+   */
+  wipeItemsAndHistoryKeepParties(): Record<string, number> {
+    const biz = this.getActiveBusinessCompanyId();
+    const counts: Record<string, number> = {};
+    const clear = (label: string, list: any[], save: (x: any[], b?: string) => void) => {
+      counts[label] = list.length;
+      save.call(this, [], biz);
+    };
+    this.runBatch(() => {
+      clear('Items', this.getProducts(biz), this.saveProducts);
+      clear('Item categories links', this.getProductCategories(biz), this.saveProductCategories);
+      clear('Inventory', this.getInventory(biz), this.saveInventory);
+      clear('Stock batches', this.getBatches(biz), this.saveBatches);
+      clear('Stock transfers', this.getStockTransfers(biz), this.saveStockTransfers);
+      clear('Orders', this.getOrders(biz), this.saveOrders);
+      clear('Fulfilments', this.getFulfilments(biz), this.saveFulfilments);
+      clear('Delivery challans', this.getDeliveryChallans(biz), this.saveDeliveryChallans);
+      clear('Bills', this.getInvoices(biz), this.saveInvoices);
+      clear('Purchases', this.getPurchases(biz), this.savePurchases);
+      clear('Payments', this.getPayments(biz), this.savePayments);
+      clear('Payment allocations', this.getPaymentAllocations(biz), this.savePaymentAllocations);
+      clear('Sales returns', this.getSalesReturns(biz), this.saveSalesReturns);
+      clear('Purchase returns', this.getPurchaseReturns(biz), this.savePurchaseReturns);
+    });
+    return counts;
+  }
+
+  /**
    * Complete clean purge of all demo products, inventory batches, ledger logs, purchases, test orders, invoices, and payment/return records,
    * retaining Prashant Medico and Johnson Aadesh Enterprises strictly as Suppliers.
    */

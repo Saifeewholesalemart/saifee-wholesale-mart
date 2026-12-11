@@ -638,6 +638,8 @@ interface DbContextType {
     orderIds: string[],
     data: Parameters<typeof db.flowBillShopFromTerminal>[1]
   ) => { invoice: Invoice; challan?: DeliveryChallan; shortfall: string };
+  /** One-time wipe of items, stock and all bills/orders/purchases (parties are kept) */
+  wipeItemsAndHistoryKeepParties: () => Record<string, number>;
   /** Clear backorder pieces that were billed on another bill */
   flowClearBackorder: (matches: import('@/lib/db').FlowBackorderMatch[], invoiceNumber: string) => number;
   /** Admin: edit the unbilled part of an order */
@@ -2558,6 +2560,10 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         flowBillShopFromTerminal: (orderIds, data) => {
           const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;
           try { return db.flowBillShopFromTerminal(orderIds, data, user); } finally { refreshState(); }
+        },
+        wipeItemsAndHistoryKeepParties: () => {
+          allowBulkDeleteFor(120000);
+          try { return db.wipeItemsAndHistoryKeepParties(); } finally { refreshState(); }
         },
         flowClearBackorder: (matches, invoiceNumber) => {
           const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;
