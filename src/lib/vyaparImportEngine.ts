@@ -629,7 +629,7 @@ export function validateAndMatchVyaparRows(
     }
 
     const mrp = parseFloat(rawMrpStr.replace(/[^0-9.]/g, ''));
-    if (isNaN(mrp) || mrp <= 0) {
+    if (isNaN(mrp) || mrp < 0) {
       errors.push(`Invalid or missing MRP: "${rawMrpStr}"`);
     }
 
@@ -639,7 +639,7 @@ export function validateAndMatchVyaparRows(
     }
 
     const sellingPrice = parseFloat(rawSellingStr.replace(/[^0-9.]/g, ''));
-    if (isNaN(sellingPrice) || sellingPrice <= 0) {
+    if (isNaN(sellingPrice) || sellingPrice < 0) {
       errors.push(`Invalid or missing Selling Price: "${rawSellingStr}"`);
     }
 
@@ -672,7 +672,7 @@ export function validateAndMatchVyaparRows(
 
     // Stock Quantity
     const stockQty = parseFloat(rawStockStr.replace(/[^0-9.-]/g, '')); // keep minus sign so negative stock becomes 0, not positive
-    const safeStockQty = !isNaN(stockQty) && stockQty > 0 ? stockQty : 0;
+    const safeStockQty = !isNaN(stockQty) ? stockQty : 0; // negative opening stock is kept as it is
 
     // Normalized Expiry & Mfg Dates
     let cleanExpiry = rawExpiry;
@@ -1011,7 +1011,7 @@ export async function validateAndMatchVyaparRowsAsync(
       }
 
       const mrp = parseFloat(rawMrpStr.replace(/[^0-9.]/g, ''));
-      if (isNaN(mrp) || mrp <= 0) {
+      if (isNaN(mrp) || mrp < 0) {
         errors.push(`Invalid or missing MRP: "${rawMrpStr}"`);
       }
 
@@ -1021,7 +1021,7 @@ export async function validateAndMatchVyaparRowsAsync(
       }
 
       const sellingPrice = parseFloat(rawSellingStr.replace(/[^0-9.]/g, ''));
-      if (isNaN(sellingPrice) || sellingPrice <= 0) {
+      if (isNaN(sellingPrice) || sellingPrice < 0) {
         errors.push(`Invalid or missing Selling Price: "${rawSellingStr}"`);
       }
 
@@ -1051,7 +1051,7 @@ export async function validateAndMatchVyaparRowsAsync(
       }
 
       const stockQty = parseFloat(rawStockStr.replace(/[^0-9.-]/g, '')); // keep minus sign so negative stock becomes 0, not positive
-      const safeStockQty = !isNaN(stockQty) && stockQty > 0 ? stockQty : 0;
+      const safeStockQty = !isNaN(stockQty) ? stockQty : 0; // negative opening stock is kept as it is
 
       let cleanExpiry = rawExpiry;
       if (cleanExpiry) {

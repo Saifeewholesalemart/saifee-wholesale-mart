@@ -15758,7 +15758,7 @@ class FMCGDatabase {
       const hsnCode = item.data.hsn?.trim() || '19053100';
 
       // Determine stock quantity in base units ONLY if opening stock import is enabled
-      const rawStock = shouldImportStock ? Math.max(0, item.data.stock_qty || 0) : 0;
+      const rawStock = shouldImportStock ? (item.data.stock_qty || 0) : 0; // negative opening stock is kept
       const baseQty = item.data.stock_qty_is_base ? Math.floor(rawStock) : Math.floor(rawStock * unitsPerPack);
       const batchNum = item.data.batch_number?.trim() || `VYP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
       const expDate = item.data.expiry_date?.trim() || '2027-12-31';
@@ -15895,8 +15895,8 @@ class FMCGDatabase {
           updated_at: timestamp
         });
 
-        if (shouldImportStock && baseQty > 0) {
-          totalStockInward += baseQty;
+        if (shouldImportStock && baseQty !== 0) {
+          if (baseQty > 0) totalStockInward += baseQty;
           
           // Batch
           const bchId = `bch-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
@@ -15923,7 +15923,7 @@ class FMCGDatabase {
               product_id: newProdId,
               change_qty: baseQty,
               reason: 'Opening Stock / Vyapar Import',
-              direction: 'IN',
+              direction: baseQty < 0 ? 'OUT' : 'IN',
               reference_id: importId,
               user_id: userId,
               batch_id: bchId,
@@ -15932,6 +15932,7 @@ class FMCGDatabase {
             });
             createdLedgerIds.push(ledId);
 
+          if (baseQty > 0) {
           // Purchase line item
           const ctnQty = Math.floor(baseQty / unitsPerPack);
           const looseQty = baseQty % unitsPerPack;
@@ -15959,6 +15960,7 @@ class FMCGDatabase {
             batch: batchNum,
             expiry_date: expDate
           });
+          }
         }
 
         // Activity Log
@@ -15981,8 +15983,8 @@ class FMCGDatabase {
           action_taken: 'CREATED',
           product_id: newProdId,
           stock_inward_qty: baseQty,
-          batch_number: baseQty > 0 ? batchNum : undefined,
-          expiry_date: baseQty > 0 ? expDate : undefined
+          batch_number: baseQty !== 0 ? batchNum : undefined,
+          expiry_date: baseQty !== 0 ? expDate : undefined
         });
 
       } else if (item.action === 'UPDATE_EXISTING' && item.existingProductId) {
