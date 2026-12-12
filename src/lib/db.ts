@@ -15755,7 +15755,7 @@ class FMCGDatabase {
       const tradingUnit = item.data.trading_unit || 'Carton';
       const baseUnit = item.data.base_unit || 'Packet';
       const gstPercent = item.data.gst_percent !== undefined ? Number(item.data.gst_percent) : 18;
-      const hsnCode = item.data.hsn?.trim() || '19053100';
+      const hsnCode = item.data.hsn?.trim() || '';
 
       // Determine stock quantity in base units ONLY if opening stock import is enabled
       const rawStock = shouldImportStock ? (item.data.stock_qty || 0) : 0; // negative opening stock is kept

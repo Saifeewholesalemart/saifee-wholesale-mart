@@ -20,6 +20,7 @@ import {
 } from '@/lib/vyaparImportEngine';
 import { VyaparImportBatch, formatQuantityDisplay } from '@/lib/db';
 import SmartSearchBar from '@/components/SmartSearchBar';
+import { waitForCloudSave } from '@/lib/cloudWriteThrough';
 
 type ImportStep = 'upload' | 'mapping' | 'preview' | 'confirm' | 'processing' | 'complete';
 
@@ -346,34 +347,25 @@ export default function VyaparProductImportPage() {
     // Honest progress: the real work happens on the server in one request
     const totalItems = mappedPayload.length;
     setProgressPercent(30);
-    setProgressText(`Saving ${totalItems} products to the cloud database... (this can take 1-3 minutes, please keep this page open)`);
+    setProgressText(`Saving ${totalItems} products... (this can take a minute or two, please keep this page open)`);
 
     try {
-      // 1. Single Authoritative Path: Enforce server-side authorization & persistence via Next.js API
-      const serverResp = await fetch('/api/admin/products/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          rows: mappedPayload,
-          meta: {
-            file_name: file?.name || 'vyapar_products.xlsx',
-            file_size: fileSize,
-            column_mapping: columnMapping,
-            import_opening_stock: importOpeningStock,
-            idempotency_key: `idemp-${file?.name || 'import'}-${fileSize}-${mappedPayload.length}`
-          }
-        })
+      // Runs on this device and is then saved to the cloud by the normal sync.
+      // (A single request with thousands of rows is too large for the server, and the
+      // on-device import also keeps variants, zero MRP and negative opening stock.)
+      await new Promise(r => setTimeout(r, 60));
+      const local = executeVyaparBatchImport(mappedPayload as any[], {
+        file_name: file?.name || 'vyapar_products.xlsx',
+        file_size: fileSize,
+        column_mapping: columnMapping,
+        user_id: currentUser?.id,
+        user_name: currentUser?.name,
+        import_opening_stock: importOpeningStock
       });
 
-      const serverData = await serverResp.json().catch(() => ({}));
-      if (!serverResp.ok || !serverData.success) {
-        throw new Error(serverData.error || `Server import failed with status ${serverResp.status}`);
-      }
-
-      // 2. Authoritative server-derived result
       const result = {
-        importId: serverData.importId,
-        batch: serverData.batch
+        importId: local.importId,
+        batch: local.batch
       };
 
       setImportResult(result);
@@ -390,26 +382,21 @@ export default function VyaparProductImportPage() {
       setCloudSyncError(null);
       setCurrentStep('complete');
 
-      // Refresh the on-screen catalog in the background (never blocks the success screen).
-      const SYNC_TIMEOUT_MS = 60000;
-      Promise.race([
-        syncWithCloud(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Catalog refresh is taking long. Data is safe in cloud; reload the page to see it.')), SYNC_TIMEOUT_MS))
-      ])
-        .then((syncRes: any) => {
-          if (syncRes?.action === 'error') {
-            setCloudSyncStatus('error');
-            setCloudSyncError(syncRes.message || 'Catalog refresh reported an error');
-          } else {
+      // Wait (in the background) until the cloud has everything.
+      waitForCloudSave(180000)
+        .then(ok => {
+          if (ok) {
             setCloudSyncStatus('synced');
-            setCloudSyncMessage(syncRes?.message || 'Catalog refreshed from cloud.');
+            setCloudSyncMessage('All products are saved to the cloud.');
             setCloudSyncError(null);
+          } else {
+            setCloudSyncStatus('error');
+            setCloudSyncError('Cloud is still saving. Keep the app open for a few minutes and check the cloud status button.');
           }
         })
-        .catch((syncErr: any) => {
-          console.warn('[VyaparImport] Background catalog refresh notice:', syncErr);
+        .catch(() => {
           setCloudSyncStatus('error');
-          setCloudSyncError(syncErr?.message || 'Failed to refresh catalog. Reload the page.');
+          setCloudSyncError('Could not confirm the cloud save. Check the cloud status button.');
         })
         .finally(() => {
           if (typeof refreshState === 'function') refreshState();
