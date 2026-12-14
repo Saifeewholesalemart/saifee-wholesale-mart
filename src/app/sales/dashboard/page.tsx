@@ -1979,7 +1979,7 @@ const SalesProductCard = React.memo(function SalesProductCard({
                       <div className="erp-card bg-white p-4 space-y-3 shadow-xs border-slate-150 relative">
                         <div className="flex justify-between items-start gap-4">
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="text-xs bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded uppercase tracking-wider">{p.brand}</span>
                               {isCartonOnly && (
                                 <span className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-300 rounded text-xs font-bold">
@@ -2064,7 +2064,7 @@ const SalesProductCard = React.memo(function SalesProductCard({
                         <div className="border-t border-slate-100 pt-2.5 space-y-2">
                           {/* Cartons row - Only display if allowCarton */}
                           {allowCarton && (
-                            <div className="flex items-center justify-between gap-2 bg-slate-50 p-2 rounded-lg border border-slate-150">
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2 rounded-lg border border-slate-150">
                               <div className="flex items-center gap-2">
                                 <span className="text-xs font-bold text-slate-700 uppercase">{p.trading_unit}s:</span>
                                 <div className="flex items-center gap-1.5">
@@ -2097,8 +2097,8 @@ const SalesProductCard = React.memo(function SalesProductCard({
                               </div>
 
                               {cItem.cartonQty > 0 && (
-                                <label className="flex items-center gap-1.5">
-                                  <span className="text-xs font-bold text-slate-600">Rate (₹/{p.trading_unit}):</span>
+                                <label className="flex items-center gap-1.5 min-w-0 ml-auto">
+                                  <span className="text-xs font-bold text-slate-600 whitespace-nowrap">Rate (₹/{p.trading_unit}):</span>
                                   <input
                                     type="number"
                                     inputMode="decimal"
@@ -2116,7 +2116,7 @@ const SalesProductCard = React.memo(function SalesProductCard({
 
                           {/* Loose Pieces row - Only display if allowPieces */}
                           {allowPieces && (
-                            <div className="flex items-center justify-between gap-2 bg-emerald-50/60 p-2 rounded-lg border border-emerald-100">
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/60 p-2 rounded-lg border border-emerald-100">
                               <div className="flex items-center gap-2">
                                 <span className="text-xs font-bold text-emerald-800 uppercase">{isPieceOnly ? (p.base_unit || 'Pieces') : `Loose (${p.base_unit || 'Pc'}):`}</span>
                                 <div className="flex items-center gap-1.5">
@@ -2149,8 +2149,8 @@ const SalesProductCard = React.memo(function SalesProductCard({
                               </div>
 
                               {cItem.looseQty > 0 && (
-                                <label className="flex items-center gap-1.5">
-                                  <span className="text-xs font-bold text-emerald-800">Rate (₹/{p.base_unit || 'Pc'}):</span>
+                                <label className="flex items-center gap-1.5 min-w-0 ml-auto">
+                                  <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">Rate (₹/{p.base_unit || 'Pc'}):</span>
                                   <input
                                     type="number"
                                     inputMode="decimal"
