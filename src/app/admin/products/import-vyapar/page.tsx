@@ -237,7 +237,10 @@ export default function VyaparProductImportPage() {
     const fuzzyMatches = processedRows.filter(r => r.matchType === 'FUZZY_MATCH').length;
     const duplicates = processedRows.filter(r => r.matchType === 'DUPLICATE_IN_FILE').length;
     const newItems = processedRows.filter(r => r.matchType === 'NEW').length;
-    const toCreate = processedRows.filter(r => r.action === 'CREATE_NEW').length;
+    // Extra MRP batches of an item (Parent SKU + Variant Attribute "Batch") are added inside that item, not created as new items.
+    const isBatchRow = (r: ProcessedImportRow) => r.action === 'CREATE_NEW' && String((r.normalizedData as any)?.variant_attribute || '').trim().toLowerCase() === 'batch' && !!(r.normalizedData as any)?.parent_sku;
+    const toBatch = processedRows.filter(isBatchRow).length;
+    const toCreate = processedRows.filter(r => r.action === 'CREATE_NEW').length - toBatch;
     const toUpdate = processedRows.filter(r => r.action === 'UPDATE_EXISTING').length;
     const toSkip = processedRows.filter(r => r.action === 'SKIP').length;
     const totalStockUnits = processedRows.reduce((sum, r) => {
@@ -256,6 +259,7 @@ export default function VyaparProductImportPage() {
       duplicates,
       newItems,
       toCreate,
+      toBatch,
       toUpdate,
       toSkip,
       totalStockUnits
@@ -804,6 +808,7 @@ export default function VyaparProductImportPage() {
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
                   <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block">Total Rows</span>
                   <p className="text-xl font-black text-slate-800 mt-1">{previewStats.total}</p>
+                  {previewStats.toBatch > 0 && <p className="text-[11px] font-semibold text-indigo-700 mt-0.5">{previewStats.toBatch} are extra MRP batches</p>}
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-emerald-200 bg-emerald-50/20 shadow-xs">
                   <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider block">New to Create</span>
@@ -1009,7 +1014,12 @@ export default function VyaparProductImportPage() {
 
                               {/* Match Status */}
                               <td className="p-3.5">
-                                {row.matchType === 'NEW' && (
+                                {row.matchType === 'NEW' && String((row.normalizedData as any)?.variant_attribute || '').trim().toLowerCase() === 'batch' && !!(row.normalizedData as any)?.parent_sku && (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    Batch of {(row.normalizedData as any).parent_sku}
+                                  </span>
+                                )}
+                                {row.matchType === 'NEW' && !(String((row.normalizedData as any)?.variant_attribute || '').trim().toLowerCase() === 'batch' && !!(row.normalizedData as any)?.parent_sku) && (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
                                     New Item
                                   </span>
@@ -1162,6 +1172,9 @@ export default function VyaparProductImportPage() {
                     <p className="text-xs text-emerald-900 font-medium">
                       Will be registered with distinct SKUs, barcodes, MRPs, and packaging structures.
                     </p>
+                    {previewStats.toBatch > 0 && (
+                      <p className="text-xs text-indigo-800 font-semibold">Plus {previewStats.toBatch} extra MRP batches added inside these items.</p>
+                    )}
                   </div>
 
                   <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-200 space-y-1">

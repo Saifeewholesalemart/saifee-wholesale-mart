@@ -15710,6 +15710,75 @@ class FMCGDatabase {
         continue;
       }
 
+      // Extra batch (for example another MRP) of an item that was created earlier in this file.
+      // Row format: Parent SKU = the item's SKU, Variant Attribute = "Batch".
+      if (item.action === 'CREATE_NEW' && item.data.parent_sku && String(item.data.variant_attribute || '').trim().toLowerCase() === 'batch') {
+        const target = products.find(p => p.sku && p.sku.toLowerCase() === String(item.data.parent_sku).trim().toLowerCase());
+        if (!target) {
+          rowLogs.push({
+            row_number: item.rowNumber,
+            product_name: item.data.name,
+            sku: item.data.sku,
+            action_taken: 'SKIPPED',
+            error: `Item "${item.data.parent_sku}" was not found for this batch.`
+          });
+          continue;
+        }
+        const tUnits = Math.max(1, Number(target.units_per_box_carton) || 1);
+        const rawQ = shouldImportStock ? (item.data.stock_qty || 0) : 0;
+        const qtyB = item.data.stock_qty_is_base ? Math.floor(rawQ) : Math.floor(rawQ * tUnits);
+        const label = item.data.batch_number?.trim() || item.data.variant_value?.trim() || `MRP ${item.data.mrp}`;
+        const bId = `bch-${Date.now()}-${Math.random().toString(36).substr(2, 4)}-${itemIndex}`;
+        batches.push({
+          id: bId,
+          business_id: activeBiz,
+          product_id: target.id,
+          batch_number: label,
+          expiry_date: item.data.expiry_date?.trim() || '2027-12-31',
+          purchase_rate: item.data.purchase_price,
+          mrp: item.data.mrp,
+          selling_price: item.data.selling_price,
+          quantity: qtyB,
+          godown: 'Main Godown',
+          cost_layer: importId
+        });
+        createdBatchIds.push(bId);
+        if (qtyB !== 0) {
+          const lId = `led-${Date.now()}-${Math.random().toString(36).substr(2, 4)}-${itemIndex}`;
+          ledgers.push({
+            id: lId,
+            business_id: activeBiz,
+            product_id: target.id,
+            change_qty: qtyB,
+            reason: 'Opening Stock / Vyapar Import',
+            direction: qtyB < 0 ? 'OUT' : 'IN',
+            reference_id: importId,
+            user_id: userId,
+            batch_id: bId,
+            batch_number: label,
+            created_at: timestamp
+          });
+          createdLedgerIds.push(lId);
+          const invRow = inventory.find(i => i.product_id === target.id);
+          if (invRow) {
+            invRow.physical_qty += qtyB;
+            invRow.available_qty += qtyB;
+            invRow.updated_at = timestamp;
+          }
+          if (qtyB > 0) totalStockInward += qtyB;
+        }
+        rowLogs.push({
+          row_number: item.rowNumber,
+          product_name: item.data.name,
+          sku: item.data.sku,
+          action_taken: 'CREATED',
+          product_id: target.id,
+          stock_inward_qty: qtyB > 0 ? qtyB : undefined,
+          batch_number: label
+        });
+        continue;
+      }
+
       // Find or create Company (reuse existing by name or code)
       const compName = (item.data.company_name?.trim() || item.data.brand?.trim() || 'General FMCG');
       let comp = companies.find(c => 
@@ -15895,7 +15964,7 @@ class FMCGDatabase {
           updated_at: timestamp
         });
 
-        if (shouldImportStock && baseQty !== 0) {
+        if (shouldImportStock && (baseQty !== 0 || !!item.data.batch_number?.trim())) {
           if (baseQty > 0) totalStockInward += baseQty;
           
           // Batch
@@ -15915,6 +15984,7 @@ class FMCGDatabase {
           });
           createdBatchIds.push(bchId);
 
+          if (baseQty !== 0) {
             // Ledger Entry
             const ledId = `led-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
             ledgers.push({
@@ -15931,6 +16001,7 @@ class FMCGDatabase {
               created_at: timestamp
             });
             createdLedgerIds.push(ledId);
+          }
 
           if (baseQty > 0) {
           // Purchase line item

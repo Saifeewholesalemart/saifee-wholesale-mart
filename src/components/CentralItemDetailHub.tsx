@@ -1537,6 +1537,7 @@ export default function CentralItemDetailHub({
                       <th className="p-2.5">Godown Location</th>
                       <th className="p-2.5">Inward Date</th>
                       <th className="p-2.5">Expiry Date</th>
+                      <th className="p-2.5">MRP</th>
                       <th className="p-2.5">Cost Price</th>
                       <th className="p-2.5">Batch Stock</th>
                       <th className="p-2.5">Expiry Status</th>
@@ -1556,6 +1557,7 @@ export default function CentralItemDetailHub({
                           <td className="p-2.5 text-slate-700 font-medium">{b.godown || ''}</td>
                           <td className="p-2.5 text-slate-600">{b.entry_date || 'N/A'}</td>
                           <td className="p-2.5 font-semibold text-slate-800">{b.expiry_date}</td>
+                          <td className="p-2.5 font-bold text-slate-800">{(b as any).mrp !== undefined ? `₹${(b as any).mrp}` : '-'}</td>
                           <td className="p-2.5 font-bold text-slate-800">₹{b.purchase_rate}</td>
                           <td className="p-2.5 font-black text-slate-900">
                             {formatQuantityDisplay(b.quantity, product.units_per_box_carton || 24, product.trading_unit, product.base_unit, true)}
@@ -1575,6 +1577,15 @@ export default function CentralItemDetailHub({
                       );
                     })}
                   </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-300 bg-slate-50">
+                      <td className="p-2.5 font-black text-slate-800" colSpan={5}>Total stock (all batches)</td>
+                      <td className="p-2.5 font-black text-slate-900">
+                        {formatQuantityDisplay(itemBatches.reduce((sum, x) => sum + (Number(x.quantity) || 0), 0), product.units_per_box_carton || 24, product.trading_unit, product.base_unit, true)}
+                      </td>
+                      <td className="p-2.5"></td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             )}
