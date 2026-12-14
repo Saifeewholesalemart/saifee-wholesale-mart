@@ -638,6 +638,8 @@ interface DbContextType {
     orderIds: string[],
     data: Parameters<typeof db.flowBillShopFromTerminal>[1]
   ) => { invoice: Invoice; challan?: DeliveryChallan; shortfall: string };
+  /** Edit one batch (name, MRP, rates, expiry, stock) */
+  updateBatch: (batchId: string, updates: { batch_number?: string; mrp?: number; purchase_rate?: number; selling_price?: number; expiry_date?: string; quantity?: number }) => import('@/lib/db').InventoryBatch;
   /** One-time wipe of items, stock and all bills/orders/purchases (parties are kept) */
   wipeItemsAndHistoryKeepParties: () => Record<string, number>;
   /** Clear backorder pieces that were billed on another bill */
@@ -2560,6 +2562,10 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         flowBillShopFromTerminal: (orderIds, data) => {
           const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;
           try { return db.flowBillShopFromTerminal(orderIds, data, user); } finally { refreshState(); }
+        },
+        updateBatch: (batchId, updates) => {
+          const user = currentUser ? { id: currentUser.id, name: currentUser.name } : undefined;
+          try { return db.updateBatch(batchId, updates, user); } finally { refreshState(); }
         },
         wipeItemsAndHistoryKeepParties: () => {
           allowBulkDeleteFor(120000);

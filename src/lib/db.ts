@@ -6383,6 +6383,101 @@ class FMCGDatabase {
     return { updatedCount: updatedList.length, products: updatedList };
   }
 
+  /**
+   * Edit one batch of an item: name, MRP, cost, selling price, expiry and stock.
+   * A stock change is also applied to the item's total stock and written to the stock ledger.
+   */
+  updateBatch(
+    batchId: string,
+    updates: { batch_number?: string; mrp?: number; purchase_rate?: number; selling_price?: number; expiry_date?: string; quantity?: number },
+    user?: { id: string; name: string }
+  ): InventoryBatch {
+    const activeBiz = this.getActiveBusinessCompanyId();
+    const batches = this.getBatches(activeBiz);
+    const b = batches.find(x => x.id === batchId);
+    if (!b) throw new Error('Batch not found.');
+    const changes: string[] = [];
+
+    if (updates.batch_number !== undefined) {
+      const name = updates.batch_number.trim();
+      if (!name) throw new Error('Batch name cannot be empty.');
+      if (name !== b.batch_number) {
+        if (batches.some(x => x.id !== b.id && x.product_id === b.product_id && x.batch_number === name)) {
+          throw new Error(`This item already has a batch named "${name}".`);
+        }
+        changes.push(`name "${b.batch_number}" -> "${name}"`);
+        b.batch_number = name;
+      }
+    }
+    const num = (label: string, v: number | undefined, cur: number | undefined, set: (n: number) => void) => {
+      if (v === undefined) return;
+      if (isNaN(Number(v)) || Number(v) < 0) throw new Error(`${label} cannot be negative.`);
+      const n = Math.round(Number(v) * 100) / 100;
+      if (n !== (cur ?? 0)) { changes.push(`${label} ${cur ?? 0} -> ${n}`); set(n); }
+    };
+    num('MRP', updates.mrp, b.mrp, n => { b.mrp = n; });
+    num('Cost price', updates.purchase_rate, b.purchase_rate, n => { b.purchase_rate = n; });
+    num('Selling price', updates.selling_price, b.selling_price, n => { b.selling_price = n; });
+    if (updates.expiry_date !== undefined && updates.expiry_date && updates.expiry_date !== b.expiry_date) {
+      changes.push(`expiry ${b.expiry_date} -> ${updates.expiry_date}`);
+      b.expiry_date = updates.expiry_date;
+    }
+
+    let delta = 0;
+    if (updates.quantity !== undefined) {
+      const q = Number(updates.quantity);
+      if (isNaN(q) || !Number.isInteger(q)) throw new Error('Stock must be a whole number.');
+      delta = q - (Number(b.quantity) || 0);
+      if (delta !== 0) {
+        changes.push(`stock ${b.quantity} -> ${q}`);
+        b.quantity = q;
+      }
+    }
+    if (changes.length === 0) return b;
+
+    this.saveBatches(batches, activeBiz);
+    const now = new Date().toISOString();
+
+    if (delta !== 0) {
+      const inventory = this.getInventory(activeBiz);
+      const rows = inventory.filter(i => i.product_id === b.product_id);
+      const row = rows.find(i => (i as any).godown_id && (i as any).godown_id === b.godown_id) || rows[0];
+      if (row) {
+        row.physical_qty = (Number(row.physical_qty) || 0) + delta;
+        row.available_qty = (Number(row.available_qty) || 0) + delta;
+        row.updated_at = now;
+        this.saveInventory(inventory, activeBiz);
+      }
+      const ledgers = this.getLedger(activeBiz);
+      ledgers.push({
+        id: `led-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+        business_id: activeBiz,
+        product_id: b.product_id,
+        godown_id: b.godown_id,
+        change_qty: delta,
+        direction: delta < 0 ? 'OUT' : 'IN',
+        reason: 'Batch Edit',
+        reference_id: b.id,
+        user_id: user?.id || this.currentUserId,
+        batch_id: b.id,
+        batch_number: b.batch_number,
+        notes: changes.join('; '),
+        created_at: now
+      } as StockLedgerEntry);
+      this.saveLedger(ledgers, activeBiz);
+    }
+
+    this.addItemActivityLog({
+      product_id: b.product_id,
+      action: 'Batch Edited',
+      details: `Batch "${b.batch_number}" edited: ${changes.join('; ')}`,
+      reference_id: b.id,
+      user_id: user?.id || this.currentUserId,
+      user_name: user?.name || this.getCurrentUser().name
+    });
+    return b;
+  }
+
   deleteProduct(productId: string): boolean {
     const activeBiz = this.getActiveBusinessCompanyId();
     const products = this.getProducts(activeBiz);

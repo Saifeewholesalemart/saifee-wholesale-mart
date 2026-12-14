@@ -56,6 +56,7 @@ export default function CentralItemDetailHub({
     updateProduct,
     toggleProductStatus,
     adjustStock,
+    updateBatch,
     addItemActivityLog,
     createProductVariant,
     makePurchase,
@@ -67,6 +68,42 @@ export default function CentralItemDetailHub({
     clearAllOrders,
     clearDummyOrders
   } = useDb();
+
+  // Edit one batch (name, MRP, rates, expiry, stock)
+  const [editBatchId, setEditBatchId] = useState<string | null>(null);
+  const [ebName, setEbName] = useState('');
+  const [ebMrp, setEbMrp] = useState('');
+  const [ebCost, setEbCost] = useState('');
+  const [ebSell, setEbSell] = useState('');
+  const [ebExpiry, setEbExpiry] = useState('');
+  const [ebQty, setEbQty] = useState('');
+  const [ebError, setEbError] = useState('');
+  const openBatchEdit = (b: any) => {
+    setEbError('');
+    setEbName(String(b.batch_number ?? ''));
+    setEbMrp(String(b.mrp ?? 0));
+    setEbCost(String(b.purchase_rate ?? 0));
+    setEbSell(String(b.selling_price ?? b.mrp ?? 0));
+    setEbExpiry(String(b.expiry_date ?? ''));
+    setEbQty(String(b.quantity ?? 0));
+    setEditBatchId(b.id);
+  };
+  const saveBatchEdit = () => {
+    if (!editBatchId) return;
+    try {
+      updateBatch(editBatchId, {
+        batch_number: ebName,
+        mrp: Number(ebMrp),
+        purchase_rate: Number(ebCost),
+        selling_price: Number(ebSell),
+        expiry_date: ebExpiry,
+        quantity: Number(ebQty)
+      });
+      setEditBatchId(null);
+    } catch (e: any) {
+      setEbError(e?.message || 'The batch could not be saved.');
+    }
+  };
 
   // 5 Main Tabs: 'overview' | 'inventory' | 'purchases' | 'orders_billing' | 'more'
   const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'purchases' | 'orders_billing' | 'more'>(initialTab);
@@ -1541,6 +1578,7 @@ export default function CentralItemDetailHub({
                       <th className="p-2.5">Cost Price</th>
                       <th className="p-2.5">Batch Stock</th>
                       <th className="p-2.5">Expiry Status</th>
+                      <th className="p-2.5"></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1573,17 +1611,20 @@ export default function CentralItemDetailHub({
                               {isExpired ? 'Expired' : isExpiringSoon ? `${daysLeft}d left` : 'Healthy'}
                             </span>
                           </td>
+                          <td className="p-2.5">
+                            <button type="button" onClick={() => openBatchEdit(b)} className="px-2.5 py-1 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 font-bold hover:bg-indigo-100">Edit</button>
+                          </td>
                         </tr>
                       );
                     })}
                   </tbody>
                   <tfoot>
                     <tr className="border-t-2 border-slate-300 bg-slate-50">
-                      <td className="p-2.5 font-black text-slate-800" colSpan={5}>Total stock (all batches)</td>
+                      <td className="p-2.5 font-black text-slate-800" colSpan={6}>Total stock (all batches)</td>
                       <td className="p-2.5 font-black text-slate-900">
                         {formatQuantityDisplay(itemBatches.reduce((sum, x) => sum + (Number(x.quantity) || 0), 0), product.units_per_box_carton || 24, product.trading_unit, product.base_unit, true)}
                       </td>
-                      <td className="p-2.5"></td>
+                      <td className="p-2.5" colSpan={2}></td>
                     </tr>
                   </tfoot>
                 </table>
@@ -3304,6 +3345,36 @@ export default function CentralItemDetailHub({
           currentRate={product.selling_price}
           currentDiscount={product.carton_discount || 0}
         />
+      )}
+      {editBatchId && (
+        <div className="fixed inset-0 z-[70] bg-black/40 flex items-end sm:items-center justify-center" onClick={() => setEditBatchId(null)}>
+          <div role="dialog" aria-label="Edit batch" onClick={e => e.stopPropagation()} className="bg-white w-full sm:w-[460px] max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-xl shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200">
+              <div className="font-bold text-base">Edit batch</div>
+              <div className="text-xs text-slate-500">{product?.name}</div>
+            </div>
+            <div className="p-4 grid grid-cols-2 gap-3 text-sm">
+              <label className="col-span-2 flex flex-col gap-1"><span className="font-semibold text-slate-700">Batch name</span>
+                <input value={ebName} onChange={e => setEbName(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-3" /></label>
+              <label className="flex flex-col gap-1"><span className="font-semibold text-slate-700">MRP (₹)</span>
+                <input type="number" step="any" inputMode="decimal" value={ebMrp} onChange={e => setEbMrp(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-3" /></label>
+              <label className="flex flex-col gap-1"><span className="font-semibold text-slate-700">Cost price (₹)</span>
+                <input type="number" step="any" inputMode="decimal" value={ebCost} onChange={e => setEbCost(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-3" /></label>
+              <label className="flex flex-col gap-1"><span className="font-semibold text-slate-700">Selling price (₹)</span>
+                <input type="number" step="any" inputMode="decimal" value={ebSell} onChange={e => setEbSell(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-3" /></label>
+              <label className="flex flex-col gap-1"><span className="font-semibold text-slate-700">Expiry date</span>
+                <input type="date" value={ebExpiry} onChange={e => setEbExpiry(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-3" /></label>
+              <label className="col-span-2 flex flex-col gap-1"><span className="font-semibold text-slate-700">Stock in this batch ({product?.base_unit || 'pieces'})</span>
+                <input type="number" step="1" inputMode="numeric" value={ebQty} onChange={e => setEbQty(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 px-3" />
+                <span className="text-xs text-slate-500">Changing the stock also changes the item's total stock and is recorded in the stock ledger.</span></label>
+              {ebError && <div className="col-span-2 rounded-lg bg-red-100 text-red-900 p-2.5 text-sm">{ebError}</div>}
+            </div>
+            <div className="p-3 border-t border-slate-200 flex gap-2 justify-end">
+              <button type="button" onClick={() => setEditBatchId(null)} className="min-h-11 px-4 rounded-lg border border-slate-300 font-semibold">Cancel</button>
+              <button type="button" onClick={saveBatchEdit} className="min-h-11 px-5 rounded-lg bg-indigo-700 text-white font-bold">Save batch</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
